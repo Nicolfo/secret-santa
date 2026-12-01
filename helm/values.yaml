@@ -41,7 +41,9 @@ cluster:
   version:
     postgresql: '17'
   cluster:
-    enableSuperuserAccess: true
+    # The app connects as its own user. The subchart enables the postgres superuser by default:
+    # removing this line would turn it back on.
+    enableSuperuserAccess: false
     initdb:
       database: secret_santa
     monitoring:
