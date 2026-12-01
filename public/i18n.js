@@ -7,7 +7,7 @@ const STRINGS = {
 
     'home.title': 'Pesca un nome.',
     'home.titleAccent': 'Il resto è un segreto.',
-    'home.lead': 'Crea un gruppo, condividi il link e ognuno scopre a chi fare il regalo. Glielo consegna Babbo Natale in persona.',
+    'home.lead': 'Crea un gruppo, condividi il link e ognuno scopre a chi fare il regalo.',
     'home.create': 'Crea un nuovo gruppo',
     'home.invited': 'Ti hanno invitato? Apri il link che hai ricevuto.',
     'steps.title': 'Come funziona',
@@ -104,7 +104,7 @@ const STRINGS = {
 
     'home.title': 'Draw a name.',
     'home.titleAccent': 'The rest is a secret.',
-    'home.lead': 'Create a group, share the link and everyone finds out who to buy a gift for. Santa delivers it in person.',
+    'home.lead': 'Create a group, share the link and everyone finds out who to buy a gift for.',
     'home.create': 'Create a new group',
     'home.invited': 'Been invited? Open the link you received.',
     'steps.title': 'How it works',
