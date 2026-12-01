@@ -154,7 +154,6 @@ body {
   color: #fff;
   text-decoration: none;
 }
-.brand img { border-radius: 7px; }
 
 main { position: relative; flex: 1; padding-top: 20px; padding-bottom: 56px; }
 main > * { animation: appear 0.45s ease-out both; }
