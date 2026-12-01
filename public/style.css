@@ -545,7 +545,6 @@ dialog p { font-size: 15px; line-height: 1.45; color: var(--ink-2); }
   .top { padding-top: 76px; }
   main { padding-top: 32px; padding-bottom: 72px; }
   .ground { height: 250px; }
-  .moon { display: block; }
   .card, .panel { padding: 28px; }
   .hero { padding-top: 4vh; }
   .hero-text { gap: 28px; }
@@ -554,6 +553,11 @@ dialog p { font-size: 15px; line-height: 1.45; color: var(--ink-2); }
   .split > aside, .split > .sticky { position: sticky; top: 24px; }
   .preview { display: flex; }
   .group { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 48px; }
+}
+
+/* The moon sits beside the content column: only where there is room for it. */
+@media (min-width: 1440px) {
+  .moon { display: block; }
 }
 
 @media (max-height: 640px) {

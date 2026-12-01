@@ -3,6 +3,8 @@
 const STRINGS = {
   it: {
     'lang.label': 'Lingua',
+    'meta.title': 'Secret Santa – estrazione online gratis per lo scambio dei regali',
+    'meta.description': 'Organizza un Secret Santa in un minuto: scrivi i nomi, condividi un link e ognuno scopre a chi fare il regalo. Gratis, senza registrazione, con estrazioni cifrate nel tuo browser.',
     'footer': 'Le estrazioni sono cifrate nel tuo browser: sul server non c’è nulla di leggibile.',
 
     'home.title': 'Pesca un nome.',
@@ -100,6 +102,8 @@ const STRINGS = {
 
   en: {
     'lang.label': 'Language',
+    'meta.title': 'Secret Santa – free online gift exchange generator',
+    'meta.description': 'Organise a Secret Santa in a minute: add the names, share one link and everyone finds out who their gift goes to. Free, no sign-up, draws encrypted in your browser.',
     'footer': 'Draws are encrypted in your browser: nothing readable is stored on the server.',
 
     'home.title': 'Draw a name.',
@@ -199,6 +203,9 @@ const STRINGS = {
 const STORAGE_KEY = 'secret-santa-lang';
 
 function initialLang() {
+  // /?lang=it and /?lang=en are the addresses search engines index for each language.
+  const asked = new URLSearchParams(location.search).get('lang');
+  if (asked in STRINGS) return asked;
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved in STRINGS) return saved;
@@ -223,6 +230,8 @@ export function setLang(next) {
   } catch {
     // Not saved: the choice lasts until the page is closed.
   }
+  // A ?lang= in the address would win over the choice at the next reload: drop it, keep the invite link.
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash);
 }
 
 export function t(key, params = {}) {
@@ -232,6 +241,10 @@ export function t(key, params = {}) {
 
 // Fills the static markup of index.html: data-i18n sets the text, data-i18n-label the aria-label.
 export function translate(root) {
+  if (root === document) {
+    document.title = t('meta.title');
+    document.querySelector('meta[name=description]')?.setAttribute('content', t('meta.description'));
+  }
   for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   for (const el of root.querySelectorAll('[data-i18n-label]')) el.setAttribute('aria-label', t(el.dataset.i18nLabel));
 }

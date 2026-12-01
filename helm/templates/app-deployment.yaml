@@ -38,6 +38,9 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-cluster-app
                   key: uri
+            # Absolute address for robots.txt, the sitemap and link previews.
+            - name: PUBLIC_URL
+              value: "https://{{ .Values.ingress.externalName }}"
             {{- range $key, $value := .Values.app.config }}
             - name: {{ $key }}
               value: {{ $value | quote }}

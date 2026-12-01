@@ -21,6 +21,7 @@ const MAX_BODY = 256 * 1024;
 const CLAIM_GRACE = '10 minutes'; // Postgres interval
 const MAX_AUTH_FAILURES = 20;
 const AUTH_FAILURE_WINDOW_MS = 10 * 60 * 1000;
+const CREATE_WINDOW_MS = 60 * 60 * 1000;
 
 // base64url, exact sizes: blob = 12 (iv) + 64 (padded text) + 16 (tag) bytes.
 const BLOB = /^[A-Za-z0-9_-]{123}$/;
@@ -39,6 +40,7 @@ const STATIC = {
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/style.css':['style.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/og.png': ['og.png', 'image/png'],
   ...Object.fromEntries(
     ['bricolage-grotesque-latin', 'bricolage-grotesque-latin-ext', 'dm-sans-latin', 'dm-sans-latin-ext']
       .map((name) => [`/fonts/${name}.woff2`, [`fonts/${name}.woff2`, 'font/woff2', FOREVER]]),
@@ -51,6 +53,10 @@ const SECURITY_HEADERS = {
     "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  // Browsers honour this only over HTTPS, so it is harmless on localhost.
+  'Strict-Transport-Security': 'max-age=31536000',
 };
 
 const sha256 = (text) => createHash('sha256').update(text).digest();
@@ -84,12 +90,34 @@ const SCHEMA = [
 ];
 
 // `db` is anything with `query(text, params) -> { rows, rowCount }` (see db.js).
-export async function createApp({ db, groupTtlDays = 120 }) {
+export async function createApp({ db, groupTtlDays = 120, publicUrl = '', createLimit = 30 }) {
   for (const statement of SCHEMA) await db.query(statement);
   const files = Object.fromEntries(
     Object.entries(STATIC).map(([url, [file, type, cache = 'no-cache']]) => [url, { body: readFileSync(path.join(ROOT, 'public', file)), type, cache }]),
   );
+  // Search engines and link previews need absolute addresses. index.html marks them with %PUBLIC_URL%:
+  // without a public address those lines are dropped and no sitemap is served.
+  const site = publicUrl.replace(/\/+$/, '');
+  const page = files['/'].body.toString('utf8');
+  files['/'].body = Buffer.from(
+    site ? page.replaceAll('%PUBLIC_URL%', site) : page.split('\n').filter((line) => !line.includes('%PUBLIC_URL%')).join('\n'),
+  );
+  const text = (body, type) => ({ body: Buffer.from(body), type, cache: 'no-cache' });
+  files['/robots.txt'] = text(`User-agent: *\nAllow: /\nDisallow: /api/\n${site ? `\nSitemap: ${site}/sitemap.xml\n` : ''}`, 'text/plain; charset=utf-8');
+  if (site) {
+    const pages = ['/', '/?lang=it', '/?lang=en'];
+    const alternates = [['x-default', '/'], ['it', '/?lang=it'], ['en', '/?lang=en']]
+      .map(([lang, url]) => `    <xhtml:link rel="alternate" hreflang="${lang}" href="${site}${url}"/>`).join('\n');
+    files['/sitemap.xml'] = text(
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n' +
+      pages.map((url) => `  <url>\n    <loc>${site}${url}</loc>\n${alternates}\n  </url>`).join('\n') +
+      '\n</urlset>\n',
+      'application/xml; charset=utf-8',
+    );
+  }
   const authFailures = new Map(); // group code -> { count, resetAt }
+  const creations = new Map(); // client address -> { count, resetAt }
 
   async function cleanup() {
     await db.query(
@@ -99,6 +127,7 @@ export async function createApp({ db, groupTtlDays = 120 }) {
     if (groupTtlDays > 0) await db.query(`DELETE FROM groups WHERE created_at < now() - make_interval(days => $1)`, [groupTtlDays]);
     const now = Date.now();
     for (const [code, entry] of authFailures) if (entry.resetAt < now) authFailures.delete(code);
+    for (const [address, entry] of creations) if (entry.resetAt < now) creations.delete(address);
   }
   await cleanup();
   const timer = setInterval(() => cleanup().catch((err) => console.error('cleanup failed:', err.message)), 60_000);
@@ -108,6 +137,21 @@ export async function createApp({ db, groupTtlDays = 120 }) {
     let code = '';
     for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
     return code;
+  }
+
+  // Creating a group needs no account, so the only brake on filling the database is a limit per address.
+  // Behind a reverse proxy the client is the last hop the proxy recorded; the header is trusted as it is,
+  // so the app must not be reachable directly when the limit matters.
+  function limitCreation(req) {
+    if (createLimit <= 0) return;
+    const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim();
+    const address = forwarded || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    let entry = creations.get(address);
+    if (!entry || entry.resetAt < now) entry = { count: 0, resetAt: now + CREATE_WINDOW_MS };
+    if (entry.count >= createLimit) throw new HttpError(429, 'Troppi gruppi creati, riprova più tardi');
+    entry.count++;
+    creations.set(address, entry);
   }
 
   async function createGroup(body) {
@@ -146,13 +190,15 @@ export async function createApp({ db, groupTtlDays = 120 }) {
 
   // Proof of having the invite link: the browser sends a token derived from the key in it,
   // the database only holds the hash of that token.
+  // The right token always gets in: the lockout only slows down guessing, so a stranger who knows
+  // a group code cannot shut its members out by sending wrong tokens.
   function authorize(req, group) {
+    const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
+    if (token && sameHash(sha256(token), Buffer.from(group.auth_hash))) return;
     const now = Date.now();
     let entry = authFailures.get(group.code);
     if (entry && entry.resetAt < now) entry = undefined;
     if (entry && entry.count >= MAX_AUTH_FAILURES) throw new HttpError(429, 'Troppi tentativi, riprova tra qualche minuto');
-    const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
-    if (token && sameHash(sha256(token), Buffer.from(group.auth_hash))) return;
     authFailures.set(group.code, { count: (entry?.count ?? 0) + 1, resetAt: entry?.resetAt ?? now + AUTH_FAILURE_WINDOW_MS });
     throw new HttpError(401, 'Link di invito non valido');
   }
@@ -223,7 +269,10 @@ export async function createApp({ db, groupTtlDays = 120 }) {
   }
 
   async function api(req, pathname) {
-    if (pathname === '/api/groups' && req.method === 'POST') return createGroup(await readJson(req));
+    if (pathname === '/api/groups' && req.method === 'POST') {
+      limitCreation(req);
+      return createGroup(await readJson(req));
+    }
     const match = /^\/api\/groups\/([A-Z2-9]{6})(\/salt|\/claim|\/ack)?$/.exec(pathname);
     if (!match) throw new HttpError(404, 'Non trovato');
     const [, code, action] = match;
@@ -293,7 +342,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const port = Number(process.env.PORT ?? 8080);
   const db = connect(process.env.DATABASE_URL);
-  const server = await start(db, { groupTtlDays: Number(process.env.GROUP_TTL_DAYS ?? 120) });
+  const server = await start(db, {
+    groupTtlDays: Number(process.env.GROUP_TTL_DAYS ?? 120),
+    publicUrl: process.env.PUBLIC_URL ?? '',
+    createLimit: Number(process.env.CREATE_LIMIT_PER_HOUR ?? 30),
+  });
   server.listen(port, () => console.log(`secret-santa in ascolto sulla porta ${port}`));
   for (const signal of ['SIGTERM', 'SIGINT']) {
     process.on(signal, () => server.close(() => db.close().finally(() => process.exit(0))));

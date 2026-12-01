@@ -19,7 +19,7 @@ before(async () => {
       return { rows: result.rows, rowCount: result.affectedRows || result.rows.length };
     },
   };
-  server = await createApp({ db });
+  server = await createApp({ db, publicUrl: 'https://santa.example/' });
   await new Promise((resolve) => server.listen(0, resolve));
   base = `http://localhost:${server.address().port}`;
 });
@@ -106,6 +106,8 @@ test('a wrong key is rejected and locked out after too many attempts', async () 
   assert.equal((await call(`/api/groups/${code}/claim`, { method: 'POST', auth: wrong, body: { index: 0, token: newToken() } })).status, 401);
   for (let i = 0; i < 20; i++) await call(`/api/groups/${code}`, { auth: wrong });
   assert.equal((await call(`/api/groups/${code}`, { auth: wrong })).status, 429);
+  // The lockout never shuts out who has the real link.
+  assert.equal((await call(`/api/groups/${code}`, { auth: body.auth })).status, 200);
 });
 
 test('invalid requests are refused', async () => {
@@ -165,4 +167,39 @@ test('serves the page and its self-hosted fonts under a CSP that allows them', a
   assert.equal(font.headers.get('content-type'), 'font/woff2');
   assert.match(font.headers.get('cache-control'), /immutable/);
   await font.arrayBuffer();
+});
+
+test('search engines get robots.txt, a sitemap and absolute addresses in the page', async () => {
+  const robots = await (await fetch(base + '/robots.txt')).text();
+  assert.match(robots, /Disallow: \/api\//);
+  assert.match(robots, /Sitemap: https:\/\/santa\.example\/sitemap\.xml/);
+  const sitemap = await (await fetch(base + '/sitemap.xml')).text();
+  assert.match(sitemap, /<loc>https:\/\/santa\.example\/\?lang=it<\/loc>/);
+  const html = await (await fetch(base + '/')).text();
+  assert.ok(!html.includes('noindex'));
+  assert.ok(!html.includes('%PUBLIC_URL%'));
+  assert.match(html, /property="og:image" content="https:\/\/santa\.example\/og\.png"/);
+  const image = await fetch(base + '/og.png');
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  await image.arrayBuffer();
+});
+
+test('creating groups is limited per client address', async () => {
+  const db = { query: async (t, p) => { const r = await postgres.query(t, p); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length }; } };
+  const limited = await createApp({ db, createLimit: 2 });
+  await new Promise((resolve) => limited.listen(0, resolve));
+  const url = `http://localhost:${limited.address().port}/api/groups`;
+  const create = async (address) => {
+    const { body } = await buildGroup('Limite', ['A', 'B', 'C']);
+    const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `10.0.0.1, ${address}` }, body: JSON.stringify(body) });
+    await response.arrayBuffer();
+    return response.status;
+  };
+  assert.deepEqual([await create('203.0.113.1'), await create('203.0.113.1'), await create('203.0.113.1')], [200, 200, 429]);
+  assert.equal(await create('203.0.113.2'), 200);
+  // Without a public address there is no sitemap and the page carries no placeholder.
+  const origin = `http://localhost:${limited.address().port}`;
+  assert.equal((await fetch(origin + '/sitemap.xml')).status, 404);
+  assert.ok(!(await (await fetch(origin + '/')).text()).includes('%PUBLIC_URL%'));
+  limited.close();
 });

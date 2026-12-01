@@ -1,68 +1,87 @@
 # Secret Santa
 
-Web app per organizzare un Secret Santa a gruppi. Le estrazioni sono cifrate nel browser: il server
-conserva solo dati illeggibili, quindi nemmeno chi amministra il database può sapere chi regala a chi.
+**English** · [Italiano](README.it.md)
 
-**Provala:** <https://secret-santa.cloud>
+A web app to organise a Secret Santa in groups. Draws are encrypted in the browser: the server only
+stores unreadable data, so not even whoever runs the database can tell who gives a gift to whom.
 
-## Come funziona
+**Try it:** <https://secret-santa.cloud>
 
-1. **Crea un gruppo**: scegli nome, lista dei partecipanti (da 3 a 100) e, se vuoi, una descrizione
-   (budget, data dello scambio…) che i partecipanti leggono quando scelgono il proprio nome. L'estrazione avviene
-   subito: ognuno riceve un regalo da una sola persona e nessuno pesca se stesso.
-2. **Condividi**: ottieni un link di invito. Chi lo apre entra direttamente nel gruppo: non ci sono
-   password né codici da ricordare.
-3. **Scopri il tuo bigliettino**: ogni partecipante sceglie il proprio nome, Babbo Natale passa con la slitta
-   e gli consegna il regalo che contiene il nome estratto. La schermata si vede una volta sola, ma si può
-   scaricare il bigliettino come immagine.
-4. Un nome già scelto non è più selezionabile da nessuno.
+![The home page (screenshots show the Italian interface)](docs/screenshots/home.png)
 
-L'interfaccia è in italiano e in inglese: parte in italiano se il browser è in italiano, in inglese per ogni
-altra lingua, e si cambia con il selettore IT / EN in alto ([`public/i18n.js`](public/i18n.js)).
+| Pick your name | Santa arrives | The gift opens |
+| --- | --- | --- |
+| ![Group page with the names to pick from](docs/screenshots/gruppo.png) | ![Santa on his sleigh drops the gift](docs/screenshots/slitta.png) | ![The open gift shows the drawn name](docs/screenshots/regalo.png) |
 
-## Sicurezza
+<p align="center">
+  <img src="docs/screenshots/mobile-home.png" alt="Home page on a phone" width="240">
+  <img src="docs/screenshots/mobile-gruppo.png" alt="Picking a name on a phone" width="240">
+  <img src="docs/screenshots/mobile-regalo.png" alt="Drawn name on a phone" width="240">
+</p>
 
-Tutta la crittografia gira nel browser ([`public/crypto.js`](public/crypto.js)):
+## How it works
+
+1. **Create a group**: choose a name, the list of participants (3 to 100) and, if you like, a description
+   (budget, date of the exchange…) that participants read when they pick their name. The draw happens right
+   away: everyone receives a gift from exactly one person and nobody draws themselves.
+2. **Share**: you get an invite link. Whoever opens it joins the group directly: there are no passwords or
+   codes to remember.
+3. **Find out your name**: each participant picks their own name, Santa flies by on his sleigh and delivers
+   the gift that holds the drawn name. The screen is shown only once, but the card can be downloaded as an
+   image.
+4. A name that has been picked can no longer be selected by anyone.
+
+The interface is in Italian and English: it starts in Italian when the browser is in Italian, in English for
+any other language, and the IT / EN switch at the top changes it ([`public/i18n.js`](public/i18n.js)).
+
+## Security
+
+All the cryptography runs in the browser ([`public/crypto.js`](public/crypto.js)):
 
 ```
-chiave master: 32 byte casuali, generati alla creazione del gruppo
-chiave master --HKDF--> token di accesso   (dimostra che hai il link di invito)
-chiave master --HKDF--> chiave AES-GCM     (cifra nomi ed estrazioni)
+master key: 32 random bytes, generated when the group is created
+master key --HKDF--> access token   (proves you have the invite link)
+master key --HKDF--> AES-GCM key    (encrypts names and draws)
 ```
 
-Non c'è nessuna password: la chiave è casuale e viaggia solo nel link di invito, quindi non si può indovinare
-né provare per tentativi.
+There is no password: the key is random and travels only in the invite link, so it cannot be guessed or
+brute-forced.
 
-- Il server riceve solo testo cifrato: nome e descrizione del gruppo, nomi dei partecipanti ed estrazioni.
-  Le chiavi non lo raggiungono mai; del token di accesso conserva solo l'hash.
-- Ogni testo è riempito a 64 byte prima della cifratura, così la lunghezza di un nome non rivela nulla.
-  La descrizione è riempita a 1024 byte e salvata anche quando è vuota: il server non sa se un gruppo ne ha una.
-- Il link di invito porta la chiave master dopo il `#`, la parte dell'URL che il browser non invia al server.
-- Quando un partecipante legge la propria estrazione, il server la cancella (al più tardi dopo 10 minuti).
-  Quando tutti hanno letto, le tabelle non contengono più alcuna estrazione.
-- I gruppi vengono eliminati dopo 120 giorni (`GROUP_TTL_DAYS`).
+- The server receives only ciphertext: group name and description, participant names and draws.
+  The keys never reach it; of the access token it keeps only the hash.
+- Every text is padded to 64 bytes before encryption, so the length of a name reveals nothing.
+  The description is padded to 1024 bytes and stored even when empty: the server cannot tell whether a group
+  has one.
+- The invite link carries the master key after the `#`, the part of the URL browsers never send to the server.
+- When a participant reads their draw, the server deletes it (after 10 minutes at the latest).
+  Once everyone has read theirs, the tables hold no draw at all.
+- Groups are deleted after 120 days (`GROUP_TTL_DAYS`).
+- Creating a group needs no account: the only brake on someone filling the database is a limit of 30 groups
+  per hour per address (`CREATE_LIMIT_PER_HOUR`).
+- After 20 wrong tokens in 10 minutes a group refuses further attempts, but whoever has the right link always
+  gets in: a stranger who knows a group's code cannot shut its participants out.
 
-Il server conosce solo quanti partecipanti ha un gruppo, quali posizioni sono già state scelte e quando.
+The server only knows how many participants a group has, which positions have been picked and when.
 
-Non esiste recupero: senza link di invito il gruppo non si può più aprire e le estrazioni non lette sono perse.
+There is no recovery: without the invite link the group cannot be opened again and unread draws are lost.
 
-### Limiti
+### Limits
 
-- **Link di invito**: contiene la chiave ed è l'unico modo per entrare. Chi lo possiede entra nel gruppo come
-  un partecipante e, con una copia del database, può decifrare le estrazioni non ancora lette. Mandalo solo ai
-  partecipanti e conservalo: se va perso non c'è modo di rigenerarlo.
-- **Codice servito**: chi controlla il server può distribuire JavaScript modificato. È un limite di ogni
-  web app che cifra nel browser.
-- **Fiducia tra partecipanti**: niente impedisce a un partecipante di scegliere il nome di un altro.
-  Chi ha la chiave del gruppo, a partire da chi lo crea, può scegliere tutti i nomi e leggere ogni estrazione,
-  ma i nomi risultano poi già scelti agli occhi degli altri.
-- **Copie del database**: un backup fatto prima della lettura contiene ancora le estrazioni cifrate. Inoltre
-  Postgres non sovrascrive subito ciò che cancella: il testo cifrato resta nei file di dati finché non passa
-  il `VACUUM` e nel WAL finché non viene riciclato. Per leggerlo serve comunque la chiave del gruppo.
+- **Invite link**: it holds the key and it is the only way in. Whoever has it joins the group like a
+  participant and, with a copy of the database, can decrypt the draws not yet read. Send it only to the
+  participants and keep it: if it is lost there is no way to generate it again.
+- **Served code**: whoever controls the server can ship modified JavaScript. This is a limit of every web app
+  that encrypts in the browser.
+- **Trust among participants**: nothing stops a participant from picking somebody else's name.
+  Whoever has the group key, starting with its creator, can pick every name and read every draw, but those
+  names then show as already taken to everyone else.
+- **Database copies**: a backup taken before a draw is read still holds its ciphertext. Postgres also does not
+  overwrite what it deletes right away: the ciphertext stays in the data files until `VACUUM` runs and in the
+  WAL until it is recycled. Reading it still takes the group key.
 
-## Sviluppo
+## Development
 
-Servono Node.js 24 o superiore e un database Postgres.
+You need Node.js 24 or later and a Postgres database.
 
 ```sh
 npm install
@@ -71,16 +90,30 @@ DATABASE_URL=postgresql://postgres:dev@localhost:5432/secret_santa npm start   #
 npm test
 ```
 
-I test non hanno bisogno di un database: usano un Postgres in-process ([PGlite](https://pglite.dev)).
-Le tabelle vengono create all'avvio.
+The tests need no database: they use an in-process Postgres ([PGlite](https://pglite.dev)).
+Tables are created at startup.
 
-| Variabile        | Default       | Significato                                            |
+| Variable         | Default       | Meaning                                                |
 |------------------|---------------|--------------------------------------------------------|
-| `DATABASE_URL`   | obbligatoria  | Stringa di connessione Postgres                        |
-| `PORT`           | `8080`        | Porta HTTP                                             |
-| `GROUP_TTL_DAYS` | `120`         | Giorni dopo cui un gruppo viene eliminato (`0` = mai)  |
+| `DATABASE_URL`   | required      | Postgres connection string                             |
+| `PORT`           | `8080`        | HTTP port                                              |
+| `GROUP_TTL_DAYS` | `120`         | Days after which a group is deleted (`0` = never)      |
+| `PUBLIC_URL`     | empty         | Public address, e.g. `https://secret-santa.cloud`: used by the sitemap and link previews |
+| `CREATE_LIMIT_PER_HOUR` | `30`   | Groups one address may create in an hour (`0` = no limit) |
 
-Fuori da `localhost` l'app funziona solo su HTTPS: i browser non espongono le API di cifratura su HTTP.
+Outside `localhost` the app only works over HTTPS: browsers do not expose the encryption APIs over HTTP.
+
+The group limit reads the client address from the last value of `X-Forwarded-For`, the one written by the
+reverse proxy. The app must not be reachable directly, otherwise the header can be forged.
+
+### Search engines
+
+The page can be indexed. The server answers `/robots.txt` (which excludes `/api/`) and, when `PUBLIC_URL` is
+set, `/sitemap.xml` with the two languages: `/?lang=it` and `/?lang=en`. With `PUBLIC_URL` the page also
+declares the `hreflang` alternates and the preview image (`public/og.png`) for whoever shares the link.
+
+Groups do not end up in search engines: code and key sit after the `#`, which crawlers do not read, and
+`/api/` is excluded.
 
 ## Deploy
 
@@ -91,11 +124,11 @@ docker build -t secret-santa .
 docker run -p 8080:8080 -e DATABASE_URL=postgresql://... secret-santa
 ```
 
-Kubernetes, con il chart in [`helm/`](helm). Il cluster deve già avere:
+Kubernetes, with the chart in [`helm/`](helm). The cluster must already have:
 
-- l'operatore [CloudNativePG](https://cloudnative-pg.io): il chart crea un cluster Postgres dedicato;
-- [cert-manager](https://cert-manager.io) con un `ClusterIssuer` HTTP-01: l'Ingress lo richiama con
-  l'annotation `cert-manager.io/cluster-issuer`, e l'hostname deve già puntare al cluster.
+- the [CloudNativePG](https://cloudnative-pg.io) operator: the chart creates a dedicated Postgres cluster;
+- [cert-manager](https://cert-manager.io) with an HTTP-01 `ClusterIssuer`: the Ingress refers to it with the
+  `cert-manager.io/cluster-issuer` annotation, and the hostname must already point to the cluster.
 
 ```sh
 helm dependency update ./helm
@@ -103,32 +136,32 @@ helm upgrade --install secret-santa ./helm -n secret-santa --create-namespace \
   --set app.imageName=<registry>/secret-santa \
   --set app.imageTag=<tag> \
   --set ingress.externalName=<hostname> \
-  --set ingress.ingressClassName=<classe> \
+  --set ingress.ingressClassName=<class> \
   --set 'ingress.annotations.cert-manager\.io/cluster-issuer=<issuer>'
 ```
 
-Il chart crea Deployment, Service, Ingress con TLS e il cluster Postgres. I dati sopravvivono al riavvio dei
-pod, ma il chart non configura backup: con uno storage locale al nodo (come `local-path`, il default) la
-perdita del disco li cancella.
+The chart creates the Deployment, Service, Ingress with TLS and the Postgres cluster, and sets `PUBLIC_URL` to
+`https://<hostname>`. Data survives pod restarts, but the chart configures no backups: with node-local storage
+(such as `local-path`, the default) losing the disk erases it.
 
-[`deploy/deploy.sh`](deploy/deploy.sh) esegue build, push e `helm upgrade --install` in un solo comando;
-registry, contesto e namespace si impostano con variabili d'ambiente (vedi l'intestazione dello script).
+[`deploy/deploy.sh`](deploy/deploy.sh) runs build, push and `helm upgrade --install` in one command;
+registry, context and namespace are set with environment variables (see the header of the script).
 
-### Migrazione dalla versione 1
+### Migrating from version 1
 
-La versione 1 salvava i dati in un file SQLite. Per portare i gruppi esistenti su Postgres:
+Version 1 stored its data in an SQLite file. To bring existing groups over to Postgres:
 
 ```sh
 DATABASE_URL=postgresql://... node scripts/migrate-from-sqlite.js secret-santa.db
 ```
 
-Lo script copia solo testo cifrato e salta i gruppi già presenti. Le chiavi restano valide; nei link di
-invito già condivisi va sostituito l'hostname, se è cambiato. I gruppi creati con una password si aprono
-solo dal link di invito: l'accesso con codice e password non esiste più.
+The script copies only ciphertext and skips groups that already exist. Keys stay valid; in invite links
+already shared the hostname must be replaced, if it changed. Groups created with a password open only from
+their invite link: access with code and password no longer exists.
 
-## Licenza
+## Licence
 
 [MIT](LICENSE)
 
-I font in [`public/fonts`](public/fonts) (Bricolage Grotesque e DM Sans) sono distribuiti con licenza
-SIL Open Font License 1.1: i testi sono nella stessa cartella.
+The fonts in [`public/fonts`](public/fonts) (Bricolage Grotesque and DM Sans) are distributed under the
+SIL Open Font License 1.1: the texts are in the same folder.
