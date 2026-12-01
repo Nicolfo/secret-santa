@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Secret Santa</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="#/">🎅 Secret Santa</a>
+  </header>
+  <main id="app"></main>
+  <footer>Le estrazioni sono cifrate nel tuo browser: sul server non c'è nulla di leggibile.</footer>
+
+  <dialog id="confirm">
+    <p id="confirm-text"></p>
+    <div class="actions">
+      <button type="button" class="secondary" id="confirm-no">Annulla</button>
+      <button type="button" id="confirm-yes">Sì, sono io</button>
+    </div>
+  </dialog>
+
+  <noscript>Questa app ha bisogno di JavaScript.</noscript>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

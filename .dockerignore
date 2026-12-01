@@ -1,0 +1,10 @@
+.git
+.idea
+*.iml
+data
+helm
+deploy
+node_modules
+Dockerfile
+.dockerignore
+.env*

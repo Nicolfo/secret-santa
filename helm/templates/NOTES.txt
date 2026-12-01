@@ -1,0 +1,17 @@
+Secret Santa deployed!
+
+Access: https://{{ .Values.ingress.externalName }}
+
+Check rollout:
+  kubectl rollout status deployment/{{ .Release.Name }} -n {{ .Release.Namespace }}
+  kubectl logs deployment/{{ .Release.Name }} -n {{ .Release.Namespace }}
+
+{{- if .Values.persistence.enabled }}
+
+Data: PVC {{ .Release.Name }}-data (kept on uninstall). It holds only ciphertext.
+{{- else }}
+
+WARNING: persistence is disabled, every group is lost when the pod restarts.
+{{- end }}
+
+WARNING: the app only works over https (browser encryption needs a secure origin).

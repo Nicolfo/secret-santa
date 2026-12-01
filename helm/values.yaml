@@ -1,0 +1,36 @@
+## secret-santa — Helm values
+## The app needs no secrets: every draw is encrypted in the browser with the group password.
+
+app:
+  imageName: registry.tonicminds.com/secret-santa/secret-santa
+  imageTag: "1.0.0"
+  port: 8080
+  config:
+    # Groups older than this are deleted. "0" keeps them forever.
+    GROUP_TTL_DAYS: "120"
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      cpu: 500m
+      memory: 192Mi
+
+# Name of an existing kubernetes.io/dockerconfigjson Secret. Empty = pull without credentials.
+imagePullSecret: ""
+
+# SQLite file with the encrypted groups. A single pod uses it: do not scale past 1 replica.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: local-path
+
+ingress:
+  externalName: secret-santa.tonicminds.com
+  ingressClassName: apisix
+  # TLS is terminated by the ingress controller with the wildcard cert.
+  # The app must be reached over https: browsers refuse to do the encryption on plain http.
+  tls:
+    enabled: false
+    secretName: tls-secret-santa
+  annotations: {}

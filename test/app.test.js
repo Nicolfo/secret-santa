@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { createApp } from '../server.js';
+import {
+  buildGroup, deriveMasterKey, drawAssignments, fromBase64Url, keysFromMaster, open, randomBytes, toBase64Url,
+} from '../public/crypto.js';
+
+let server;
+let base;
+
+before(async () => {
+  server = createApp();
+  await new Promise((resolve) => server.listen(0, resolve));
+  base = `http://localhost:${server.address().port}`;
+});
+after(() => server.close());
+
+async function call(path, { method = 'GET', auth, body } = {}) {
+  const response = await fetch(base + path, {
+    method,
+    headers: { ...(auth && { Authorization: `Bearer ${auth}` }), ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  return { status: response.status, data: await response.json() };
+}
+
+const newToken = () => toBase64Url(randomBytes(32));
+
+test('the draw gives every person exactly one gift and nobody draws themselves', () => {
+  for (let round = 0; round < 500; round++) {
+    const count = 3 + (round % 10);
+    const receivers = drawAssignments(count);
+    assert.deepEqual([...receivers].sort((a, b) => a - b), Array.from({ length: count }, (_, i) => i));
+    receivers.forEach((receiver, giver) => assert.notEqual(receiver, giver));
+  }
+});
+
+test('full flow: create, join with the password, claim each name once', async () => {
+  const names = ['Anna', 'Luca', 'Giulia', 'Marco', 'Sofia'];
+  const { body } = await buildGroup('Natale in famiglia', 'una password lunga', names);
+  const created = await call('/api/groups', { method: 'POST', body });
+  assert.equal(created.status, 200);
+  const { code } = created.data;
+  assert.match(code, /^[A-Z2-9]{6}$/);
+
+  // Nothing readable reaches the server.
+  const sent = JSON.stringify(body);
+  for (const text of [...names, 'Natale', 'password']) assert.ok(!sent.includes(text));
+
+  // Join like a participant who only has code + password.
+  const { data: { salt } } = await call(`/api/groups/${code}/salt`);
+  const { auth, key } = await keysFromMaster(await deriveMasterKey('una password lunga', fromBase64Url(salt)));
+  const group = await call(`/api/groups/${code}`, { auth });
+  assert.equal(group.status, 200);
+  assert.equal(await open(key, group.data.name, `${salt}|group`), 'Natale in famiglia');
+  assert.ok(group.data.participants.every((p) => !p.claimed));
+
+  const received = [];
+  for (const [index, name] of names.entries()) {
+    const token = newToken();
+    const first = await call(`/api/groups/${code}/claim`, { method: 'POST', auth, body: { index, token } });
+    assert.equal(first.status, 200);
+    const receiver = await open(key, first.data.assignment, `${salt}|draw|${index}`);
+    assert.notEqual(receiver, name);
+    received.push(receiver);
+
+    // Somebody else picking the same name is refused.
+    const other = await call(`/api/groups/${code}/claim`, { method: 'POST', auth, body: { index, token: newToken() } });
+    assert.equal(other.status, 409);
+    // The same browser may retry until it confirms...
+    const retry = await call(`/api/groups/${code}/claim`, { method: 'POST', auth, body: { index, token } });
+    assert.equal(retry.data.assignment, first.data.assignment);
+    // ...then the draw is erased and nobody can read it again.
+    assert.equal((await call(`/api/groups/${code}/ack`, { method: 'POST', auth, body: { index, token } })).status, 200);
+    const again = await call(`/api/groups/${code}/claim`, { method: 'POST', auth, body: { index, token } });
+    assert.equal(again.status, 409);
+  }
+  assert.deepEqual(received.sort(), [...names].sort());
+
+  const after = await call(`/api/groups/${code}`, { auth });
+  assert.ok(after.data.participants.every((p) => p.claimed));
+});
+
+test('wrong password is rejected and locked out after too many attempts', async () => {
+  const { body } = await buildGroup('Ufficio', 'password giusta', ['A', 'B', 'C']);
+  const { data: { code } } = await call('/api/groups', { method: 'POST', body });
+  const { auth: wrong } = await keysFromMaster(await deriveMasterKey('password sbagliata', fromBase64Url(body.salt)));
+
+  assert.equal((await call(`/api/groups/${code}`, { auth: wrong })).status, 401);
+  assert.equal((await call(`/api/groups/${code}`)).status, 401);
+  assert.equal((await call(`/api/groups/${code}/claim`, { method: 'POST', auth: wrong, body: { index: 0, token: newToken() } })).status, 401);
+  for (let i = 0; i < 20; i++) await call(`/api/groups/${code}`, { auth: wrong });
+  assert.equal((await call(`/api/groups/${code}`, { auth: wrong })).status, 429);
+});
+
+test('invalid requests are refused', async () => {
+  const { body } = await buildGroup('Pochi', 'password giusta', ['A', 'B', 'C']);
+  assert.equal((await call('/api/groups', { method: 'POST', body: { ...body, participants: body.participants.slice(0, 2) } })).status, 400);
+  assert.equal((await call('/api/groups', { method: 'POST', body: { ...body, name: 'in chiaro' } })).status, 400);
+  assert.equal((await call('/api/groups/ZZZZZZ/salt')).status, 404);
+});
