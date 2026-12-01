@@ -85,13 +85,14 @@
     </div>
   </dialog>
 
-  <!-- The card, for browsers that cannot download it (see saveCard in app.js). -->
+  <!-- The card, with the ways to save it this browser supports (see saveCard in app.js). -->
   <dialog id="card-dialog" aria-labelledby="card-title">
     <h2 id="card-title" data-i18n="card.saveTitle"></h2>
-    <p data-i18n="card.saveText"></p>
+    <p id="card-hint" data-i18n="card.saveText"></p>
     <img id="card-image" class="card-image" alt="">
     <div class="actions">
       <button type="button" class="btn outline" id="card-close" data-i18n="card.saveClose"></button>
+      <button type="button" class="btn" id="card-download" data-i18n="card.download" hidden></button>
       <button type="button" class="btn" id="card-share" data-i18n="card.share" hidden></button>
     </div>
   </dialog>

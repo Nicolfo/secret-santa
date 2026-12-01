@@ -93,6 +93,8 @@ const STRINGS = {
     'card.saveText': 'Tieni premuta l’immagine e scegli «Salva immagine».',
     'card.saveClose': 'Fatto',
     'card.share': 'Condividi',
+    'card.download': 'Scarica',
+    'card.saveTextButtons': 'Salvalo con i pulsanti qui sotto.',
 
     'error.network': 'Connessione assente, riprova',
     'error.generic': 'Qualcosa è andato storto',
@@ -196,6 +198,8 @@ const STRINGS = {
     'card.saveText': 'Press and hold the image, then choose “Save image”.',
     'card.saveClose': 'Done',
     'card.share': 'Share',
+    'card.download': 'Download',
+    'card.saveTextButtons': 'Save it with the buttons below.',
 
     'error.network': 'No connection, try again',
     'error.generic': 'Something went wrong',

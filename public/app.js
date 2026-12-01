@@ -98,8 +98,14 @@ function confirmDialog(title, text) {
 
 document.getElementById('card-close').addEventListener('click', () => document.getElementById('card-dialog').close());
 document.getElementById('card-share').addEventListener('click', () => {
-  // Cancelled or refused: the card is still on screen to be saved with a long press.
+  // Cancelled or refused: the card is still on screen, to download or save with a long press.
   if (cardFile) navigator.share({ files: [cardFile] }).catch(() => {});
+});
+document.getElementById('card-download').addEventListener('click', () => {
+  if (!cardFile) return;
+  const url = URL.createObjectURL(cardFile);
+  h('a', { href: url, download: cardFile.name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 });
 document.getElementById('card-dialog').addEventListener('close', () => document.getElementById('card-image').removeAttribute('src'));
 
@@ -571,35 +577,31 @@ async function renderCard(groupName, giver, receiver) {
   });
 }
 
-// iOS browsers (Safari, and the in-app browsers of Telegram, Instagram… built on the same engine) and
-// Android in-app browsers ("; wv)") do not all honour <a download> on a blob: address: the in-app ones
-// try to open it as a page and fail. Their share sheet is not reliable either: Telegram's browser on iOS
-// has navigator.share but rejects it without showing anything. So there the card always opens in a
-// dialog, to be saved with a long press, with a Share button for the browsers whose share sheet works.
+// The card always opens in a dialog: it shows what is being saved and gives every platform the same
+// steps. The buttons depend on what the browser can do:
+// - Download: not on iOS (Safari and the in-app browsers of Telegram, Instagram… built on the same
+//   engine) nor in Android in-app browsers ("; wv)"): they do not all honour <a download> on a blob:
+//   address, and the in-app ones try to open it as a page and fail. There the card is saved with a
+//   long press.
+// - Share: only where the share sheet takes files. Telegram's browser on iOS has navigator.share but
+//   rejects it without showing anything, which is why the card is never handed to it directly.
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const ANDROID_WEBVIEW = /; wv\)/.test(navigator.userAgent);
-
-function saveCard(blob, giver) {
-  const safeName = giver.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'secret-santa';
-  const fileName = `${t('card.file')}-${safeName}.png`;
-  if (IOS || ANDROID_WEBVIEW) {
-    showCard(blob, fileName);
-    return;
-  }
-  const url = URL.createObjectURL(blob);
-  h('a', { href: url, download: fileName }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 // A data: address rather than blob:, so "Save to Photos" on a long press works in in-app browsers too.
 // The dialog opens at once and the image arrives a moment later: a tap never looks ignored.
 let cardFile = null;
-function showCard(blob, fileName) {
+function saveCard(blob, giver) {
+  const safeName = giver.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'secret-santa';
+  cardFile = new File([blob], `${t('card.file')}-${safeName}.png`, { type: 'image/png' });
   const dialog = document.getElementById('card-dialog');
+  const canDownload = !(IOS || ANDROID_WEBVIEW);
+  const hint = document.getElementById('card-hint');
+  hint.dataset.i18n = canDownload ? 'card.saveTextButtons' : 'card.saveText';
+  hint.textContent = t(hint.dataset.i18n);
+  document.getElementById('card-download').hidden = !canDownload;
+  document.getElementById('card-share').hidden = !navigator.canShare?.({ files: [cardFile] });
   const image = document.getElementById('card-image');
-  const share = document.getElementById('card-share');
-  cardFile = new File([blob], fileName, { type: 'image/png' });
-  share.hidden = !navigator.canShare?.({ files: [cardFile] });
   const reader = new FileReader();
   reader.onload = () => { image.src = reader.result; };
   reader.readAsDataURL(blob);
