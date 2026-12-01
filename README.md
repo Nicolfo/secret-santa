@@ -5,7 +5,8 @@ conserva solo dati illeggibili, quindi nemmeno chi amministra il database può s
 
 ## Come funziona
 
-1. **Crea un gruppo**: scegli nome, password e lista dei partecipanti (da 3 a 100). L'estrazione avviene
+1. **Crea un gruppo**: scegli nome, password, lista dei partecipanti (da 3 a 100) e, se vuoi, una descrizione
+   (budget, data dello scambio…) che i partecipanti leggono quando scelgono il proprio nome. L'estrazione avviene
    subito: ognuno riceve un regalo da una sola persona e nessuno pesca se stesso.
 2. **Condividi**: ottieni un link di invito e un codice di 6 caratteri. Chi apre il link entra
    direttamente; chi usa il codice deve inserire anche la password.
@@ -23,9 +24,10 @@ chiave master --HKDF--> token di accesso   (dimostra che conosci la password)
 chiave master --HKDF--> chiave AES-GCM     (cifra nomi ed estrazioni)
 ```
 
-- Il server riceve solo testo cifrato: nome del gruppo, nomi dei partecipanti ed estrazioni.
+- Il server riceve solo testo cifrato: nome e descrizione del gruppo, nomi dei partecipanti ed estrazioni.
   Password e chiavi non lo raggiungono mai; del token di accesso conserva solo l'hash.
 - Ogni testo è riempito a 64 byte prima della cifratura, così la lunghezza di un nome non rivela nulla.
+  La descrizione è riempita a 1024 byte e salvata anche quando è vuota: il server non sa se un gruppo ne ha una.
 - Il link di invito porta la chiave master dopo il `#`, la parte dell'URL che il browser non invia al server.
 - Quando un partecipante legge la propria estrazione, il server la cancella (al più tardi dopo 10 minuti).
 - I gruppi vengono eliminati dopo 120 giorni (`GROUP_TTL_DAYS`).

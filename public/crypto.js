@@ -11,6 +11,9 @@ const decoder = new TextDecoder();
 const PBKDF2_ITERATIONS = 600_000;
 // Every text is padded to this size before encryption, so the length of a name leaks nothing.
 export const MAX_TEXT_BYTES = 64;
+// The description gets a larger fixed size. It is always stored, even when empty, so the server
+// cannot tell whether a group has one.
+export const MAX_DESCRIPTION_BYTES = 1024;
 
 export const toBase64Url = (bytes) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -38,10 +41,10 @@ export async function keysFromMaster(master) {
 
 // `context` ties a ciphertext to its place (group + role + position): a blob moved to
 // another row or another group fails to decrypt.
-export async function seal(key, text, context) {
+export async function seal(key, text, context, size = MAX_TEXT_BYTES) {
   const data = encoder.encode(text);
-  if (data.length > MAX_TEXT_BYTES) throw new Error('Testo troppo lungo');
-  const padded = new Uint8Array(MAX_TEXT_BYTES);
+  if (data.length > size) throw new Error('Testo troppo lungo');
+  const padded = new Uint8Array(size);
   padded.set(data);
   const iv = randomBytes(12);
   const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(context) }, key, padded);
@@ -80,7 +83,7 @@ export function drawAssignments(count) {
 }
 
 // Draws and encrypts a whole group. Returns the body for POST /api/groups and the master key.
-export async function buildGroup(groupName, password, names) {
+export async function buildGroup(groupName, password, names, description = '') {
   const saltBytes = randomBytes(16);
   const salt = toBase64Url(saltBytes);
   const master = await deriveMasterKey(password, saltBytes);
@@ -92,5 +95,12 @@ export async function buildGroup(groupName, password, names) {
       assignment: await seal(key, names[receivers[i]], `${salt}|draw|${i}`),
     })),
   );
-  return { master, body: { salt, auth, name: await seal(key, groupName, `${salt}|group`), participants } };
+  const body = {
+    salt,
+    auth,
+    name: await seal(key, groupName, `${salt}|group`),
+    description: await seal(key, description, `${salt}|description`, MAX_DESCRIPTION_BYTES),
+    participants,
+  };
+  return { master, body };
 }

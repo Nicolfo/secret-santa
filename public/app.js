@@ -1,5 +1,5 @@
 import {
-  MAX_TEXT_BYTES, buildGroup, byteLength, deriveMasterKey, fromBase64Url, keysFromMaster, open, randomBytes, toBase64Url,
+  MAX_DESCRIPTION_BYTES, MAX_TEXT_BYTES, buildGroup, byteLength, deriveMasterKey, fromBase64Url, keysFromMaster, open, randomBytes, toBase64Url,
 } from './crypto.js';
 
 const app = document.getElementById('app');
@@ -154,6 +154,9 @@ function createView() {
     h('h1', {}, 'Nuovo gruppo'),
     h('label', { for: 'name' }, 'Nome del gruppo'),
     h('input', { id: 'name', name: 'name', required: true, maxlength: 40, placeholder: 'Natale in famiglia' }),
+    h('label', { for: 'description' }, 'Descrizione (facoltativa)'),
+    h('textarea', { id: 'description', name: 'description', class: 'short', maxlength: 500, placeholder: 'Budget massimo 20 €, scambio dei regali alla cena del 24…' }),
+    h('p', { class: 'muted' }, 'I partecipanti la vedono quando scelgono il proprio nome.'),
     h('label', { for: 'password' }, 'Password del gruppo'),
     h('input', { id: 'password', name: 'password', type: 'password', required: true, minlength: MIN_PASSWORD, autocomplete: 'new-password' }),
     h('p', { class: 'muted' }, `Almeno ${MIN_PASSWORD} caratteri. Serve a chi entra con il codice; più è lunga, più le estrazioni sono al sicuro.`),
@@ -167,8 +170,10 @@ function createView() {
     if (!groupName) throw new Error('Dai un nome al gruppo');
     if (byteLength(groupName) > MAX_TEXT_BYTES) throw new Error('Nome del gruppo troppo lungo');
     if (password.length < MIN_PASSWORD) throw new Error(`La password deve avere almeno ${MIN_PASSWORD} caratteri`);
+    const description = String(data.get('description')).trim();
+    if (byteLength(description) > MAX_DESCRIPTION_BYTES) throw new Error('Descrizione troppo lunga');
     const names = parseNames(String(data.get('names')));
-    const { master, body } = await buildGroup(groupName, password, names);
+    const { master, body } = await buildGroup(groupName, password, names, description);
     const { code } = await api('/api/groups', { method: 'POST', body });
     createdView(groupName, code, master);
   });
@@ -233,6 +238,8 @@ async function loadGroup(session) {
   const group = await api(`/api/groups/${session.code}`, { auth: session.auth });
   return {
     name: await open(session.key, group.name, `${session.salt}|group`),
+    // Groups created before descriptions existed have none.
+    description: group.description ? await open(session.key, group.description, `${session.salt}|description`) : '',
     participants: await Promise.all(group.participants.map(async (p) => ({
       index: p.index,
       claimed: p.claimed,
@@ -283,7 +290,11 @@ async function groupView(session) {
   };
 
   const hint = h('p', { class: 'muted' });
-  show(h('section', { class: 'card' }, h('h1', {}, group.name), h('h2', {}, 'Chi sei?'), hint, list, errorBox));
+  show(h('section', { class: 'card' }, 
+    h('h1', {}, group.name),
+    group.description && h('p', { class: 'description' }, group.description),
+    h('h2', {}, 'Chi sei?'), hint, list, errorBox,
+  ));
   render();
   refreshTimer = setInterval(refresh, 8000);
 }

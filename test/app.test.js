@@ -37,7 +37,8 @@ test('the draw gives every person exactly one gift and nobody draws themselves',
 
 test('full flow: create, join with the password, claim each name once', async () => {
   const names = ['Anna', 'Luca', 'Giulia', 'Marco', 'Sofia'];
-  const { body } = await buildGroup('Natale in famiglia', 'una password lunga', names);
+  const description = 'Budget 20 €\nScambio alla cena del 24';
+  const { body } = await buildGroup('Natale in famiglia', 'una password lunga', names, description);
   const created = await call('/api/groups', { method: 'POST', body });
   assert.equal(created.status, 200);
   const { code } = created.data;
@@ -45,7 +46,7 @@ test('full flow: create, join with the password, claim each name once', async ()
 
   // Nothing readable reaches the server.
   const sent = JSON.stringify(body);
-  for (const text of [...names, 'Natale', 'password']) assert.ok(!sent.includes(text));
+  for (const text of [...names, 'Natale', 'password', 'Budget']) assert.ok(!sent.includes(text));
 
   // Join like a participant who only has code + password.
   const { data: { salt } } = await call(`/api/groups/${code}/salt`);
@@ -53,6 +54,7 @@ test('full flow: create, join with the password, claim each name once', async ()
   const group = await call(`/api/groups/${code}`, { auth });
   assert.equal(group.status, 200);
   assert.equal(await open(key, group.data.name, `${salt}|group`), 'Natale in famiglia');
+  assert.equal(await open(key, group.data.description, `${salt}|description`), description);
   assert.ok(group.data.participants.every((p) => !p.claimed));
 
   const received = [];
@@ -97,5 +99,13 @@ test('invalid requests are refused', async () => {
   const { body } = await buildGroup('Pochi', 'password giusta', ['A', 'B', 'C']);
   assert.equal((await call('/api/groups', { method: 'POST', body: { ...body, participants: body.participants.slice(0, 2) } })).status, 400);
   assert.equal((await call('/api/groups', { method: 'POST', body: { ...body, name: 'in chiaro' } })).status, 400);
+  assert.equal((await call('/api/groups', { method: 'POST', body: { ...body, description: 'in chiaro' } })).status, 400);
   assert.equal((await call('/api/groups/ZZZZZZ/salt')).status, 404);
+});
+
+test('a group without description stores a blob of the same size as one with it', async () => {
+  const without = await buildGroup('Senza', 'password giusta', ['A', 'B', 'C']);
+  const withText = await buildGroup('Con', 'password giusta', ['A', 'B', 'C'], 'Una descrizione');
+  assert.equal(without.body.description.length, withText.body.description.length);
+  assert.equal((await call('/api/groups', { method: 'POST', body: without.body })).status, 200);
 });

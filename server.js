@@ -24,6 +24,8 @@ const AUTH_FAILURE_WINDOW_MS = 10 * 60 * 1000;
 
 // base64url, exact sizes: blob = 12 (iv) + 64 (padded text) + 16 (tag) bytes.
 const BLOB = /^[A-Za-z0-9_-]{123}$/;
+// Group description: 12 + 1024 + 16 bytes.
+const DESCRIPTION_BLOB = /^[A-Za-z0-9_-]{1403}$/;
 const SALT = /^[A-Za-z0-9_-]{22}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -77,6 +79,9 @@ function openDatabase(dbPath) {
       PRIMARY KEY (group_code, idx)
     );
   `);
+  // Databases created before the description existed.
+  const columns = db.prepare('PRAGMA table_info(groups)').all().map((column) => column.name);
+  if (!columns.includes('description')) db.exec('ALTER TABLE groups ADD COLUMN description TEXT');
   return db;
 }
 
@@ -88,9 +93,9 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
   const authFailures = new Map(); // group code -> { count, resetAt }
 
   const q = {
-    insertGroup: db.prepare('INSERT INTO groups (code, salt, auth_hash, name, created_at) VALUES (?, ?, ?, ?, ?)'),
+    insertGroup: db.prepare('INSERT INTO groups (code, salt, auth_hash, name, description, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
     insertParticipant: db.prepare('INSERT INTO participants (group_code, idx, name, assignment) VALUES (?, ?, ?, ?)'),
-    group: db.prepare('SELECT code, salt, auth_hash, name FROM groups WHERE code = ?'),
+    group: db.prepare('SELECT code, salt, auth_hash, name, description FROM groups WHERE code = ?'),
     participants: db.prepare('SELECT idx, name, claimed_at FROM participants WHERE group_code = ? ORDER BY idx'),
     participant: db.prepare('SELECT assignment, claim_hash, claimed_at FROM participants WHERE group_code = ? AND idx = ?'),
     claim: db.prepare('UPDATE participants SET claim_hash = ?, claimed_at = ? WHERE group_code = ? AND idx = ? AND claimed_at IS NULL'),
@@ -119,8 +124,8 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
   }
 
   function createGroup(body) {
-    const { salt, auth, name, participants } = body ?? {};
-    if (!SALT.test(salt) || !TOKEN.test(auth) || !BLOB.test(name)) throw new HttpError(400, 'Richiesta non valida');
+    const { salt, auth, name, description, participants } = body ?? {};
+    if (!SALT.test(salt) || !TOKEN.test(auth) || !BLOB.test(name) || !DESCRIPTION_BLOB.test(description)) throw new HttpError(400, 'Richiesta non valida');
     if (!Array.isArray(participants) || participants.length < 3 || participants.length > MAX_PARTICIPANTS) {
       throw new HttpError(400, `Servono da 3 a ${MAX_PARTICIPANTS} partecipanti`);
     }
@@ -130,7 +135,7 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
     const code = newCode();
     db.exec('BEGIN');
     try {
-      q.insertGroup.run(code, salt, sha256(auth), name, Date.now());
+      q.insertGroup.run(code, salt, sha256(auth), name, description, Date.now());
       participants.forEach((p, idx) => q.insertParticipant.run(code, idx, p.name, p.assignment));
       db.exec('COMMIT');
     } catch (err) {
@@ -162,6 +167,7 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
   function groupView(group) {
     return {
       name: group.name,
+      description: group.description,
       participants: q.participants.all(group.code).map((p) => ({ index: p.idx, name: p.name, claimed: p.claimed_at != null })),
     };
   }
