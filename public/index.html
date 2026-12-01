@@ -85,6 +85,17 @@
     </div>
   </dialog>
 
+  <!-- The card, for browsers that cannot download it (see saveCard in app.js). -->
+  <dialog id="card-dialog" aria-labelledby="card-title">
+    <h2 id="card-title" data-i18n="card.saveTitle"></h2>
+    <p data-i18n="card.saveText"></p>
+    <img id="card-image" class="card-image" alt="">
+    <div class="actions">
+      <button type="button" class="btn outline" id="card-close" data-i18n="card.saveClose"></button>
+      <button type="button" class="btn" id="card-share" data-i18n="card.share" hidden></button>
+    </div>
+  </dialog>
+
   <!-- One scallop of the string lights; app.js repeats it across the page width. -->
   <template id="tpl-garland">
     <svg width="130" height="56" viewBox="0 0 130 56">

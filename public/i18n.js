@@ -89,6 +89,10 @@ const STRINGS = {
     'reveal.rotateText': 'Babbo Natale ha bisogno di spazio per atterrare.',
     'card.hush': 'Acqua in bocca!',
     'card.file': 'bigliettino',
+    'card.saveTitle': 'Il tuo bigliettino',
+    'card.saveText': 'Tieni premuta l’immagine e scegli «Salva immagine».',
+    'card.saveClose': 'Fatto',
+    'card.share': 'Condividi',
 
     'error.network': 'Connessione assente, riprova',
     'error.generic': 'Qualcosa è andato storto',
@@ -188,6 +192,10 @@ const STRINGS = {
     'reveal.rotateText': 'Santa needs room to land.',
     'card.hush': 'Keep it secret!',
     'card.file': 'card',
+    'card.saveTitle': 'Your card',
+    'card.saveText': 'Press and hold the image, then choose “Save image”.',
+    'card.saveClose': 'Done',
+    'card.share': 'Share',
 
     'error.network': 'No connection, try again',
     'error.generic': 'Something went wrong',

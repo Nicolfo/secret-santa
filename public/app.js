@@ -96,6 +96,13 @@ function confirmDialog(title, text) {
   });
 }
 
+document.getElementById('card-close').addEventListener('click', () => document.getElementById('card-dialog').close());
+document.getElementById('card-share').addEventListener('click', () => {
+  // Cancelled or refused: the card is still on screen to be saved with a long press.
+  if (cardFile) navigator.share({ files: [cardFile] }).catch(() => {});
+});
+document.getElementById('card-dialog').addEventListener('close', () => document.getElementById('card-image').removeAttribute('src'));
+
 function copyButton(label, text) {
   const button = h('button', { type: 'button', class: 'btn', onclick: async () => {
     try {
@@ -432,7 +439,12 @@ function revealView(groupName, giver, receiver) {
     deer.after(clone);
   }
 
-  scene.querySelector('[data-act=download]').addEventListener('click', () => downloadCard(groupName, giver, receiver));
+  // Drawn now, so a tap can hand the card to the share sheet straight away: iOS only opens it from a
+  // tap, and waiting for the canvas first could use up that permission.
+  const card = renderCard(groupName, giver, receiver);
+  let ready = null;
+  card.then((blob) => { ready = blob; }, (err) => console.error('card:', err));
+  scene.querySelector('[data-act=download]').addEventListener('click', async () => saveCard(ready ?? (await card), giver));
   scene.querySelector('[data-act=replay]').addEventListener('click', () => revealView(groupName, giver, receiver));
   show(scene);
 
@@ -460,7 +472,7 @@ function fitText(ctx, text, maxWidth, size, weight, family) {
   } while (ctx.measureText(text).width > maxWidth && size > 24);
 }
 
-async function downloadCard(groupName, giver, receiver) {
+async function renderCard(groupName, giver, receiver) {
   const display = '"Bricolage Grotesque", "Arial Narrow", sans-serif';
   const sans = '"DM Sans", system-ui, sans-serif';
   // Canvas only uses web fonts that are already loaded.
@@ -554,12 +566,44 @@ async function downloadCard(groupName, giver, receiver) {
   ctx.font = `700 38px ${sans}`;
   ctx.fillText(t('card.hush'), centre, 1200);
 
-  canvas.toBlob((blob) => {
-    const url = URL.createObjectURL(blob);
-    const safeName = giver.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'secret-santa';
-    h('a', { href: url, download: `${t('card.file')}-${safeName}.png` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }, 'image/png');
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('canvas vuoto'))), 'image/png');
+  });
+}
+
+// iOS browsers (Safari, and the in-app browsers of Telegram, Instagram… built on the same engine) and
+// Android in-app browsers ("; wv)") do not all honour <a download> on a blob: address: the in-app ones
+// try to open it as a page and fail. Their share sheet is not reliable either: Telegram's browser on iOS
+// has navigator.share but rejects it without showing anything. So there the card always opens in a
+// dialog, to be saved with a long press, with a Share button for the browsers whose share sheet works.
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const ANDROID_WEBVIEW = /; wv\)/.test(navigator.userAgent);
+
+function saveCard(blob, giver) {
+  const safeName = giver.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'secret-santa';
+  const fileName = `${t('card.file')}-${safeName}.png`;
+  if (IOS || ANDROID_WEBVIEW) {
+    showCard(blob, fileName);
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  h('a', { href: url, download: fileName }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// A data: address rather than blob:, so "Save to Photos" on a long press works in in-app browsers too.
+// The dialog opens at once and the image arrives a moment later: a tap never looks ignored.
+let cardFile = null;
+function showCard(blob, fileName) {
+  const dialog = document.getElementById('card-dialog');
+  const image = document.getElementById('card-image');
+  const share = document.getElementById('card-share');
+  cardFile = new File([blob], fileName, { type: 'image/png' });
+  share.hidden = !navigator.canShare?.({ files: [cardFile] });
+  const reader = new FileReader();
+  reader.onload = () => { image.src = reader.result; };
+  reader.readAsDataURL(blob);
+  if (!dialog.open) dialog.showModal();
 }
 
 // ---------------------------------------------------------------- router
