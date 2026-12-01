@@ -29,17 +29,24 @@ const DESCRIPTION_BLOB = /^[A-Za-z0-9_-]{1403}$/;
 const SALT = /^[A-Za-z0-9_-]{22}$/;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
+// Font files never change under the same name: browsers may keep them.
+const FOREVER = 'public, max-age=31536000, immutable';
+
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/crypto.js': ['crypto.js', 'text/javascript; charset=utf-8'],
   '/style.css':['style.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  ...Object.fromEntries(
+    ['bricolage-grotesque-latin', 'bricolage-grotesque-latin-ext', 'dm-sans-latin', 'dm-sans-latin-ext']
+      .map((name) => [`/fonts/${name}.woff2`, [`fonts/${name}.woff2`, 'font/woff2', FOREVER]]),
+  ),
 };
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
-    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; " +
     "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
@@ -79,7 +86,7 @@ const SCHEMA = [
 export async function createApp({ db, groupTtlDays = 120 }) {
   for (const statement of SCHEMA) await db.query(statement);
   const files = Object.fromEntries(
-    Object.entries(STATIC).map(([url, [file, type]]) => [url, { body: readFileSync(path.join(ROOT, 'public', file)), type }]),
+    Object.entries(STATIC).map(([url, [file, type, cache = 'no-cache']]) => [url, { body: readFileSync(path.join(ROOT, 'public', file)), type, cache }]),
   );
   const authFailures = new Map(); // group code -> { count, resetAt }
 
@@ -258,7 +265,7 @@ export async function createApp({ db, groupTtlDays = 120 }) {
       res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' }).end('Non trovato');
       return;
     }
-    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': file.type, 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': file.type, 'Cache-Control': file.cache });
     res.end(req.method === 'HEAD' ? undefined : file.body);
   });
   server.on('close', () => clearInterval(timer));

@@ -12,8 +12,9 @@ conserva solo dati illeggibili, quindi nemmeno chi amministra il database può s
    subito: ognuno riceve un regalo da una sola persona e nessuno pesca se stesso.
 2. **Condividi**: ottieni un link di invito e un codice di 6 caratteri. Chi apre il link entra
    direttamente; chi usa il codice deve inserire anche la password.
-3. **Scopri il tuo bigliettino**: ogni partecipante sceglie il proprio nome e vede a chi fare il regalo.
-   La schermata si vede una volta sola, ma si può scaricare il bigliettino come immagine.
+3. **Scopri il tuo bigliettino**: ogni partecipante sceglie il proprio nome, Babbo Natale passa con la slitta
+   e gli consegna il regalo che contiene il nome estratto. La schermata si vede una volta sola, ma si può
+   scaricare il bigliettino come immagine.
 4. Un nome già scelto non è più selezionabile da nessuno.
 
 ## Sicurezza
@@ -121,3 +122,6 @@ invito già condivisi va sostituito l'hostname, se è cambiato.
 ## Licenza
 
 [MIT](LICENSE)
+
+I font in [`public/fonts`](public/fonts) (Bricolage Grotesque e DM Sans) sono distribuiti con licenza
+SIL Open Font License 1.1: i testi sono nella stessa cartella.

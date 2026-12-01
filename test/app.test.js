@@ -148,3 +148,21 @@ test('claims left unconfirmed are erased and old groups deleted', async () => {
   second.close();
   assert.equal((await call(`/api/groups/${code}/salt`)).status, 404);
 });
+
+test('serves the page and its self-hosted fonts under a CSP that allows them', async () => {
+  const page = await fetch(base + '/');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy'), /font-src 'self'/);
+  const html = await page.text();
+  const fonts = [...html.matchAll(/href="(\/fonts\/[^"]+)"/g)].map((match) => match[1]);
+  assert.ok(fonts.length > 0);
+  for (const url of [...fonts, '/style.css', '/app.js', '/crypto.js', '/favicon.svg']) {
+    const response = await fetch(base + url);
+    assert.equal(response.status, 200, url);
+    await response.arrayBuffer();
+  }
+  const font = await fetch(base + fonts[0]);
+  assert.equal(font.headers.get('content-type'), 'font/woff2');
+  assert.match(font.headers.get('cache-control'), /immutable/);
+  await font.arrayBuffer();
+});

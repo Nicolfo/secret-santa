@@ -68,8 +68,9 @@ function submitter(form, busyLabel, action) {
   });
 }
 
-function confirmDialog(text) {
+function confirmDialog(title, text) {
   const dialog = document.getElementById('confirm');
+  document.getElementById('confirm-title').textContent = title;
   document.getElementById('confirm-text').textContent = text;
   return new Promise((resolve) => {
     const yes = document.getElementById('confirm-yes');
@@ -90,13 +91,13 @@ function confirmDialog(text) {
   });
 }
 
-function copyButton(label, text) {
-  const button = h('button', { type: 'button', class: 'secondary', onclick: async () => {
+function copyButton(label, text, variant = '') {
+  const button = h('button', { type: 'button', class: `btn ${variant}`, onclick: async () => {
     try {
       await navigator.clipboard.writeText(text);
       button.textContent = 'Copiato ✓';
     } catch {
-      button.textContent = 'Copia non riuscita: seleziona il testo a mano';
+      button.textContent = 'Seleziona il testo a mano';
     }
     setTimeout(() => { button.textContent = label; }, 2000);
   } }, label);
@@ -104,39 +105,69 @@ function copyButton(label, text) {
 }
 
 const inviteLink = (code, master) => `${location.origin}/#/g/${code}/${toBase64Url(master)}`;
+const backLink = () => h('a', { class: 'btn-link', href: '#/' }, '‹ Indietro');
+const template = (id) => document.getElementById(id).content.firstElementChild.cloneNode(true);
+
+// String lights and snow. The CSP forbids inline styles in markup, so positions are set from here.
+function decorate() {
+  const garland = document.getElementById('garland');
+  for (let i = 0; i < 30; i++) garland.append(template('tpl-garland'));
+  const flakes = document.getElementById('flakes');
+  for (let i = 0; i < 18; i++) {
+    const flake = h('i');
+    const size = 3 + (i % 4);
+    flake.style.left = `${(i * 37 + 11) % 100}%`;
+    flake.style.width = flake.style.height = `${size}px`;
+    flake.style.animationDuration = `${9 + ((i * 5) % 9)}s`;
+    flake.style.animationDelay = `-${(i * 3.7) % 14}s`;
+    flakes.append(flake);
+  }
+}
 
 // ---------------------------------------------------------------- home
 
 function homeView() {
-  const joinForm = h('form', {},
-    h('label', { for: 'code' }, 'Codice gruppo'),
-    h('input', { id: 'code', name: 'code', class: 'code-input', required: true, maxlength: 6, autocomplete: 'off', autocapitalize: 'characters', placeholder: 'ABC234' }),
-    h('button', { type: 'submit' }, 'Entra'),
+  const joinForm = h('form', { class: 'panel' },
+    h('label', { for: 'code' }, 'Hai un codice?'),
+    h('div', { class: 'row' },
+      h('input', { id: 'code', name: 'code', class: 'code-input', required: true, maxlength: 6, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'ABC234' }),
+      h('button', { type: 'submit', class: 'btn white' }, 'Entra'),
+    ),
+    h('p', { class: 'muted' }, 'Se hai il link di invito, aprilo direttamente: entri senza password.'),
   );
-  submitter(joinForm, 'Cerco il gruppo…', async (data) => {
+  submitter(joinForm, 'Cerco…', async (data) => {
     const code = String(data.get('code')).trim().toUpperCase();
     if (!/^[A-Z2-9]{6}$/.test(code)) throw new Error('Il codice è di 6 caratteri (lettere e cifre)');
     await api(`/api/groups/${code}/salt`);
     location.hash = `#/g/${code}`;
   });
+  const step = (number, title, text) => h('li', {}, h('b', { 'aria-hidden': 'true' }, number), h('h3', {}, title), h('p', {}, text));
   show(
-    h('section', { class: 'card' },
-      h('h1', {}, 'Crea un gruppo'),
-      h('p', { class: 'muted' }, 'Scegli nome, password e partecipanti: avrai un link di invito da condividere.'),
-      h('a', { class: 'button', href: '#/crea' }, 'Crea un nuovo gruppo'),
-    ),
-    h('section', { class: 'card' },
-      h('h1', {}, 'Entra in un gruppo'),
-      h('p', { class: 'muted' }, 'Hai ricevuto un codice? Inseriscilo qui. Se hai il link di invito, aprilo direttamente.'),
+    h('section', { class: 'hero' },
+      h('div', { class: 'hero-text' },
+        h('h1', { class: 'display' }, 'Pesca un nome. ', h('em', {}, 'Il resto è un segreto.')),
+        h('p', { class: 'lead' }, 'Crea un gruppo, condividi il link e ognuno scopre a chi fare il regalo. Glielo consegna Babbo Natale in persona.'),
+        h('a', { class: 'btn', href: '#/crea' }, 'Crea un nuovo gruppo'),
+      ),
       joinForm,
+    ),
+    h('section', { class: 'steps' },
+      h('h2', {}, 'Come funziona'),
+      h('ol', {},
+        step('1', 'Crea il gruppo', 'Nome, password e partecipanti. L’estrazione avviene subito: nessuno pesca se stesso.'),
+        step('2', 'Condividi il link', 'Chi lo apre entra direttamente. In alternativa bastano il codice di 6 caratteri e la password.'),
+        step('3', 'Scopri il tuo nome', 'Ognuno sceglie il proprio nome e riceve il suo bigliettino. Si vede una volta sola.'),
+      ),
     ),
   );
 }
 
 // ---------------------------------------------------------------- create
 
+const splitNames = (text) => text.split(/[\n,;]/).map((name) => name.trim().replace(/\s+/g, ' ')).filter(Boolean);
+
 function parseNames(text) {
-  const names = text.split(/[\n,;]/).map((name) => name.trim().replace(/\s+/g, ' ')).filter(Boolean);
+  const names = splitNames(text);
   if (names.length < MIN_PARTICIPANTS) throw new Error(`Servono almeno ${MIN_PARTICIPANTS} partecipanti`);
   if (names.length > MAX_PARTICIPANTS) throw new Error(`Al massimo ${MAX_PARTICIPANTS} partecipanti`);
   const seen = new Set();
@@ -150,19 +181,49 @@ function parseNames(text) {
 }
 
 function createView() {
+  const password = h('input', { id: 'password', name: 'password', type: 'password', required: true, minlength: MIN_PASSWORD, autocomplete: 'new-password' });
+  const toggle = h('button', { type: 'button', class: 'btn-link', onclick: () => {
+    const hidden = password.type === 'password';
+    password.type = hidden ? 'text' : 'password';
+    toggle.textContent = hidden ? 'Nascondi' : 'Mostra';
+  } }, 'Mostra');
+  const names = h('textarea', { id: 'names', name: 'names', required: true, placeholder: 'Un nome per riga\nAnna\nLuca\nGiulia' });
+  const counter = h('span', { class: 'chip warn', 'aria-live': 'polite' });
+  const previewList = h('ul', { class: 'tags' });
+  const previewEmpty = h('p', { class: 'preview-empty' }, 'I nomi che scrivi compaiono qui, uno per bigliettino.');
+
+  const count = () => {
+    const list = splitNames(names.value);
+    const missing = MIN_PARTICIPANTS - list.length;
+    counter.className = `chip ${missing > 0 || list.length > MAX_PARTICIPANTS ? 'warn' : ''}`;
+    counter.textContent = missing > 0 ? `ne ${missing === 1 ? 'manca' : 'mancano'} ${missing}` : `${list.length} nomi`;
+    previewList.replaceChildren(...list.slice(0, MAX_PARTICIPANTS).map((name) => h('li', { class: 'tag static' }, h('span', {}, name))));
+    previewEmpty.hidden = list.length > 0;
+  };
+  names.addEventListener('input', count);
+  count();
+
   const form = h('form', { class: 'card' },
-    h('h1', {}, 'Nuovo gruppo'),
-    h('label', { for: 'name' }, 'Nome del gruppo'),
-    h('input', { id: 'name', name: 'name', required: true, maxlength: 40, placeholder: 'Natale in famiglia' }),
-    h('label', { for: 'description' }, 'Descrizione (facoltativa)'),
-    h('textarea', { id: 'description', name: 'description', class: 'short', maxlength: 500, placeholder: 'Budget massimo 20 €, scambio dei regali alla cena del 24…' }),
-    h('p', { class: 'muted' }, 'I partecipanti la vedono quando scelgono il proprio nome.'),
-    h('label', { for: 'password' }, 'Password del gruppo'),
-    h('input', { id: 'password', name: 'password', type: 'password', required: true, minlength: MIN_PASSWORD, autocomplete: 'new-password' }),
-    h('p', { class: 'muted' }, `Almeno ${MIN_PASSWORD} caratteri. Serve a chi entra con il codice; più è lunga, più le estrazioni sono al sicuro.`),
-    h('label', { for: 'names' }, 'Partecipanti'),
-    h('textarea', { id: 'names', name: 'names', required: true, placeholder: 'Un nome per riga\nAnna\nLuca\nGiulia' }),
-    h('button', { type: 'submit' }, 'Crea gruppo ed estrai'),
+    h('div', { class: 'field' },
+      h('label', { for: 'name' }, 'Nome del gruppo'),
+      h('input', { id: 'name', name: 'name', required: true, maxlength: 40, placeholder: 'Natale in famiglia' }),
+    ),
+    h('div', { class: 'field' },
+      h('label', { for: 'description' }, 'Descrizione ', h('small', {}, '(facoltativa)')),
+      h('textarea', { id: 'description', name: 'description', class: 'short', maxlength: 500, placeholder: 'Budget massimo 20 €, scambio dei regali alla cena del 24…' }),
+      h('p', { class: 'muted' }, 'I partecipanti la vedono quando scelgono il proprio nome.'),
+    ),
+    h('div', { class: 'field' },
+      h('label', { for: 'password' }, 'Password del gruppo'),
+      h('div', { class: 'with-toggle' }, password, toggle),
+      h('p', { class: 'muted' }, `Almeno ${MIN_PASSWORD} caratteri. Serve a chi entra con il codice; più è lunga, più le estrazioni sono al sicuro.`),
+    ),
+    h('div', { class: 'field' },
+      h('div', { class: 'field-head' }, h('label', { for: 'names' }, 'Partecipanti'), counter),
+      names,
+      h('p', { class: 'muted' }, `Un nome per riga, da ${MIN_PARTICIPANTS} a ${MAX_PARTICIPANTS}.`),
+    ),
+    h('button', { type: 'submit', class: 'btn block' }, 'Crea gruppo ed estrai'),
   );
   submitter(form, 'Mescolo i bigliettini…', async (data) => {
     const groupName = String(data.get('name')).trim();
@@ -177,35 +238,49 @@ function createView() {
     const { code } = await api('/api/groups', { method: 'POST', body });
     createdView(groupName, code, master);
   });
-  show(form);
+  show(
+    h('div', { class: 'page-head' }, backLink(), h('h1', {}, 'Nuovo gruppo')),
+    h('div', { class: 'split' },
+      form,
+      h('aside', { class: 'panel preview' }, h('h3', {}, 'Chi partecipa'), previewEmpty, previewList),
+    ),
+  );
 }
 
 function createdView(groupName, code, master) {
   const link = inviteLink(code, master);
   const shareData = { title: `Secret Santa – ${groupName}`, text: `Entra nel Secret Santa «${groupName}» e scopri a chi fare il regalo:`, url: link };
   show(
-    h('section', { class: 'card' },
-      h('h1', {}, `«${groupName}» è pronto 🎁`),
-      h('p', {}, 'Le estrazioni sono fatte. Condividi il link di invito con i partecipanti:'),
-      h('div', { class: 'share-box' }, link),
-      copyButton('Copia link di invito', link),
-      navigator.share && h('button', { type: 'button', class: 'secondary', onclick: () => navigator.share(shareData).catch(() => {}) }, 'Condividi…'),
-      h('p', { class: 'muted' }, 'Chi apre il link entra senza password: mandalo solo ai partecipanti.'),
+    h('div', { class: 'page-head' },
+      h('span', { class: 'eyebrow' }, 'Estrazioni fatte'),
+      h('h1', {}, `«${groupName}» è pronto`),
     ),
-    h('section', { class: 'card' },
-      h('h2', {}, 'Oppure codice + password'),
-      h('div', { class: 'share-box big-code' }, code),
-      copyButton('Copia codice', code),
-      h('p', { class: 'muted' }, 'Con il codice serve anche la password che hai scelto. Salvati link o codice: questa pagina non si può riaprire.'),
+    h('div', { class: 'split created' },
+      h('section', { class: 'card' },
+        h('h3', {}, 'Link di invito'),
+        h('div', { class: 'share-box' }, link),
+        h('div', { class: 'row even' },
+          copyButton('Copia link', link),
+          navigator.share && h('button', { type: 'button', class: 'btn outline', onclick: () => navigator.share(shareData).catch(() => {}) }, 'Condividi…'),
+        ),
+        h('p', { class: 'muted' }, 'Chi apre il link entra senza password: mandalo solo ai partecipanti.'),
+      ),
+      h('section', { class: 'panel' },
+        h('h3', {}, 'Oppure codice + password'),
+        h('div', { class: 'code-tiles', 'aria-label': `Codice ${code}` }, [...code].map((char) => h('span', {}, char))),
+        copyButton('Copia codice', code, 'ghost'),
+        h('p', { class: 'muted' }, 'Con il codice serve anche la password che hai scelto.'),
+      ),
+      h('p', { class: 'notice wide', role: 'alert' }, 'Salva link o codice adesso: questa pagina non si può riaprire.'),
+      h('a', { class: 'btn white wide', href: `#/g/${code}/${toBase64Url(master)}` }, 'Entra nel gruppo e scegli il tuo nome'),
     ),
-    h('a', { class: 'button', href: `#/g/${code}/${toBase64Url(master)}` }, 'Entra nel gruppo e scegli il tuo nome'),
   );
 }
 
 // ---------------------------------------------------------------- join
 
 async function joinView(code, masterText) {
-  show(h('section', { class: 'card' }, h('p', {}, 'Carico il gruppo…')));
+  show(h('p', { class: 'loading' }, 'Carico il gruppo…'));
   let salt;
   try {
     ({ salt } = await api(`/api/groups/${code}/salt`));
@@ -220,12 +295,14 @@ async function joinView(code, masterText) {
       // Broken or truncated link: fall back to the password.
     }
   }
-  const form = h('form', { class: 'card' },
-    h('h1', {}, `Gruppo ${code}`),
+  const form = h('form', { class: 'card narrow' },
+    h('div', { class: 'stack tight' }, h('span', { class: 'eyebrow' }, 'Secret Santa'), h('h2', {}, `Gruppo ${code}`)),
     masterText && h('p', { class: 'error' }, 'Il link di invito non è valido o è incompleto. Entra con la password.'),
-    h('label', { for: 'password' }, 'Password del gruppo'),
-    h('input', { id: 'password', name: 'password', type: 'password', required: true, autocomplete: 'off', autofocus: true }),
-    h('button', { type: 'submit' }, 'Entra'),
+    h('div', { class: 'field' },
+      h('label', { for: 'password' }, 'Password del gruppo'),
+      h('input', { id: 'password', name: 'password', type: 'password', required: true, autocomplete: 'off', autofocus: true }),
+    ),
+    h('button', { type: 'submit', class: 'btn block' }, 'Entra'),
   );
   submitter(form, 'Verifico…', async (data) => {
     const master = await deriveMasterKey(String(data.get('password')), fromBase64Url(salt));
@@ -250,19 +327,27 @@ async function loadGroup(session) {
 
 async function groupView(session) {
   let group = await loadGroup(session);
-  const list = h('ul', { class: 'names' });
+  const list = h('ul', { class: 'tags' });
   const errorBox = h('p', { class: 'error', role: 'alert', hidden: true });
+  const hint = h('p', { class: 'muted' });
+  const done = h('span');
+  const left = h('span');
+  const bar = h('i');
 
   const render = () => {
-    const everyoneDone = group.participants.every((p) => p.claimed);
+    const total = group.participants.length;
+    const claimed = group.participants.filter((p) => p.claimed).length;
     list.replaceChildren(...group.participants.map((p) => h('li', {},
-      h('button', { type: 'button', disabled: p.claimed, onclick: () => choose(p) },
+      h('button', { type: 'button', class: 'tag', disabled: p.claimed, onclick: () => choose(p) },
         h('span', {}, p.name),
-        p.claimed && h('span', { class: 'tag' }, 'già scelto'),
+        p.claimed && h('span', { class: 'badge' }, 'già scelto'),
       ),
     )));
-    hint.textContent = everyoneDone
-      ? 'Tutti hanno già scoperto il proprio bigliettino. Buon Natale! 🎄'
+    done.textContent = `${claimed} di ${total} hanno già pescato`;
+    left.textContent = claimed === total ? 'tutti!' : `${total - claimed === 1 ? 'manca' : 'mancano'} in ${total - claimed}`;
+    bar.style.width = `${(claimed / total) * 100}%`;
+    hint.textContent = claimed === total
+      ? 'Tutti hanno già scoperto il proprio bigliettino. Buon Natale!'
       : 'Tocca il tuo nome per scoprire a chi fare il regalo. Ogni nome si può scegliere una volta sola.';
   };
 
@@ -277,7 +362,7 @@ async function groupView(session) {
 
   const choose = async (participant) => {
     errorBox.hidden = true;
-    const sure = await confirmDialog(`Sei davvero ${participant.name}? Dopo la conferma questo nome non potrà più essere scelto, nemmeno da te.`);
+    const sure = await confirmDialog(`Sei davvero ${participant.name}?`, 'Dopo la conferma questo nome non potrà più essere scelto, nemmeno da te.');
     if (!sure) return;
     try {
       const receiver = await claim(session, participant.index);
@@ -289,11 +374,16 @@ async function groupView(session) {
     }
   };
 
-  const hint = h('p', { class: 'muted' });
-  show(h('section', { class: 'card' }, 
-    h('h1', {}, group.name),
-    group.description && h('p', { class: 'description' }, group.description),
-    h('h2', {}, 'Chi sei?'), hint, list, errorBox,
+  show(h('div', { class: 'split group' },
+    h('div', { class: 'stack sticky' },
+      h('div', { class: 'stack tight' }, h('span', { class: 'eyebrow' }, `Gruppo ${session.code}`), h('h1', {}, group.name)),
+      group.description && h('p', { class: 'note' }, group.description),
+      h('div', { class: 'progress' }, h('div', { class: 'progress-labels' }, done, left), h('div', { class: 'bar' }, bar)),
+    ),
+    h('section', { class: 'stack' },
+      h('div', { class: 'stack tight' }, h('h2', {}, 'Chi sei?'), hint),
+      list, errorBox,
+    ),
   ));
   render();
   refreshTimer = setInterval(refresh, 8000);
@@ -324,69 +414,146 @@ async function claim(session, index) {
 
 // ---------------------------------------------------------------- reveal
 
+const SLEIGH_WIDTH = 350; // .bob in style.css
+const SLEIGH_CENTRE = 68; // Santa's seat, from the left edge of .bob
+// A phone held sideways has no room for the scene: style.css covers it with "turn your phone".
+const SIDEWAYS = matchMedia('(orientation: landscape) and (max-height: 520px) and (pointer: coarse)');
+
 function revealView(groupName, giver, receiver) {
-  show(
-    h('section', { class: 'card reveal' },
-      h('p', { class: 'muted' }, groupName),
-      h('h1', {}, `Ciao ${giver}!`),
-      h('p', {}, 'Devi fare il regalo a'),
-      h('div', { class: 'receiver' }, receiver),
-      h('p', { class: 'warning', role: 'alert' }, '⚠️ Attenzione: non potrai più vedere questa schermata. Scarica il bigliettino prima di chiuderla.'),
-      h('button', { type: 'button', onclick: () => downloadCard(groupName, giver, receiver) }, 'Scarica il bigliettino'),
-    ),
-  );
+  const scene = template('tpl-scene');
+  const slot = (name) => scene.querySelector(`[data-slot=${name}]`);
+  slot('group').textContent = groupName;
+  slot('hello').textContent = `Ciao ${giver}!`;
+  slot('receiver').textContent = receiver;
+  const length = [...receiver].length;
+  if (length > 9) scene.querySelector('.reveal-name').classList.add(length > 22 ? 'xlong' : 'long');
+
+  const deer = scene.querySelector('.deer');
+  for (const extra of ['d3', 'd2']) {
+    const clone = deer.cloneNode(true);
+    clone.classList.add(extra);
+    deer.after(clone);
+  }
+
+  scene.querySelector('[data-act=download]').addEventListener('click', () => downloadCard(groupName, giver, receiver));
+  scene.querySelector('[data-act=replay]').addEventListener('click', () => revealView(groupName, giver, receiver));
+  show(scene);
+
+  if (SIDEWAYS.matches) {
+    // Hold the animation until the phone is upright, then start it from the beginning.
+    scene.classList.add('waiting');
+    SIDEWAYS.addEventListener('change', () => { if (scene.isConnected) revealView(groupName, giver, receiver); }, { once: true });
+    return;
+  }
+
+  // The gift leaves the sleigh when Santa is above the middle of the screen: that moment depends on the
+  // screen width, so it is computed here and the stylesheet times every later step from it.
+  const scale = Number(getComputedStyle(scene).getPropertyValue('--s')) || 1;
+  const path = innerWidth + SLEIGH_WIDTH * scale;
+  const flight = Math.min(5.5, Math.max(3.6, path / 320));
+  const drop = flight * (innerWidth / 2 - SLEIGH_CENTRE * scale + SLEIGH_WIDTH * scale) / path;
+  scene.style.setProperty('--fly', `${flight}s`);
+  scene.style.setProperty('--t0', `${drop}s`);
 }
 
-function fitText(ctx, text, maxWidth, size, family) {
+function fitText(ctx, text, maxWidth, size, weight, family) {
   do {
-    ctx.font = `bold ${size}px ${family}`;
+    ctx.font = `${weight} ${size}px ${family}`;
     size -= 4;
   } while (ctx.measureText(text).width > maxWidth && size > 24);
 }
 
-function downloadCard(groupName, giver, receiver) {
+async function downloadCard(groupName, giver, receiver) {
+  const display = '"Bricolage Grotesque", "Arial Narrow", sans-serif';
+  const sans = '"DM Sans", system-ui, sans-serif';
+  // Canvas only uses web fonts that are already loaded.
+  await Promise.all([document.fonts.load(`800 100px ${display}`), document.fonts.load(`700 40px ${sans}`)]).catch(() => {});
+
   const width = 1000;
   const height = 1300;
   const canvas = h('canvas', { width, height });
   const ctx = canvas.getContext('2d');
-  const serif = 'Georgia, "Times New Roman", serif';
+  const centre = width / 2;
+  const maxWidth = width - 160;
 
-  ctx.fillStyle = '#b3202a';
+  ctx.fillStyle = '#0f1a3d';
   ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = '#fdf8ee';
-  ctx.fillRect(50, 50, width - 100, height - 100);
-  ctx.strokeStyle = '#f4d58d';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(80, 80, width - 160, height - 160);
+  ctx.fillStyle = '#ffffff';
+  for (const [x, y, r] of [[120, 140, 4], [840, 190, 5], [500, 90, 4], [900, 600, 4], [70, 660, 5], [240, 420, 3], [760, 440, 4], [640, 760, 3], [330, 800, 3]]) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Snowy hill.
+  ctx.beginPath();
+  ctx.moveTo(0, 1020);
+  ctx.bezierCurveTo(200, 920, 380, 940, 540, 996);
+  ctx.bezierCurveTo(700, 1052, 840, 1020, 1000, 960);
+  ctx.lineTo(1000, 1300);
+  ctx.lineTo(0, 1300);
+  ctx.fill();
+
+  const triangle = (x, base, half, top, colour) => {
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    ctx.moveTo(x - half, base);
+    ctx.lineTo(x, top);
+    ctx.lineTo(x + half, base);
+    ctx.fill();
+  };
+  const tree = (x, base, size, colour) => {
+    ctx.fillStyle = '#6b4226';
+    ctx.fillRect(x - size * 0.08, base - 4, size * 0.16, size * 0.26);
+    triangle(x, base, size * 0.42, base - size, colour);
+    triangle(x, base - size * 0.45, size * 0.32, base - size * 1.3, colour);
+  };
+  tree(110, 1000, 100, '#1f8a62');
+  tree(880, 990, 80, '#167052');
+
+  // Gift box.
+  const box = { x: centre - 130, y: 900 };
+  ctx.fillStyle = '#cf2a30';
+  ctx.beginPath();
+  ctx.roundRect(box.x + 20, box.y + 40, 220, 150, 14);
+  ctx.fill();
+  ctx.fillStyle = '#e23b3b';
+  ctx.beginPath();
+  ctx.roundRect(box.x, box.y, 260, 58, 14);
+  ctx.fill();
+  ctx.fillStyle = '#ffc94d';
+  ctx.fillRect(centre - 21, box.y, 42, 190);
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(centre, box.y);
+    ctx.bezierCurveTo(centre + side * 52, box.y - 78, centre + side * 110, box.y - 42, centre + side * 68, box.y);
+    ctx.fill();
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const centre = width / 2;
-  const maxWidth = width - 260;
 
-  ctx.font = '150px serif';
-  ctx.fillText('🎁', centre, 240);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 44px ${display}`;
+  ctx.fillText('Secret Santa', centre, 150);
+  ctx.fillStyle = '#ffc94d';
+  fitText(ctx, groupName.toLocaleUpperCase('it'), maxWidth, 30, 700, sans);
+  ctx.fillText(groupName.toLocaleUpperCase('it'), centre, 215);
 
-  ctx.fillStyle = '#14432f';
-  ctx.font = `bold 76px ${serif}`;
-  ctx.fillText('Secret Santa', centre, 410);
-  ctx.fillStyle = '#66756d';
-  fitText(ctx, groupName, maxWidth, 44, serif);
-  ctx.fillText(groupName, centre, 490);
+  ctx.fillStyle = '#ffffff';
+  fitText(ctx, `Ciao ${giver}!`, maxWidth, 80, 800, display);
+  ctx.fillText(`Ciao ${giver}!`, centre, 400);
+  ctx.fillStyle = '#dbe1f7';
+  ctx.font = `500 42px ${sans}`;
+  ctx.fillText('Devi fare il regalo a', centre, 500);
 
-  ctx.fillStyle = '#23302a';
-  fitText(ctx, `Ciao ${giver}!`, maxWidth, 56, serif);
-  ctx.fillText(`Ciao ${giver}!`, centre, 660);
-  ctx.font = `44px ${serif}`;
-  ctx.fillText('Devi fare il regalo a', centre, 750);
+  ctx.fillStyle = '#ffc94d';
+  fitText(ctx, receiver, maxWidth, 210, 800, display);
+  ctx.fillText(receiver, centre, 690);
 
-  ctx.fillStyle = '#b3202a';
-  fitText(ctx, receiver, maxWidth, 120, serif);
-  ctx.fillText(receiver, centre, 920);
-
-  ctx.fillStyle = '#66756d';
-  ctx.font = `36px ${serif}`;
-  ctx.fillText('Acqua in bocca! 🤫', centre, 1120);
+  ctx.fillStyle = '#33406b';
+  ctx.font = `700 38px ${sans}`;
+  ctx.fillText('Acqua in bocca!', centre, 1200);
 
   canvas.toBlob((blob) => {
     const url = URL.createObjectURL(blob);
@@ -399,7 +566,7 @@ function downloadCard(groupName, giver, receiver) {
 // ---------------------------------------------------------------- router
 
 function messageView(title, text) {
-  show(h('section', { class: 'card' }, h('h1', {}, title), h('p', {}, text), h('a', { class: 'button', href: '#/' }, 'Torna all’inizio')));
+  show(h('section', { class: 'card narrow' }, h('h2', {}, title), h('p', {}, text), h('a', { class: 'btn block', href: '#/' }, 'Torna all’inizio')));
 }
 
 function route() {
@@ -414,5 +581,6 @@ function route() {
   return homeView();
 }
 
+decorate();
 window.addEventListener('hashchange', route);
 route();

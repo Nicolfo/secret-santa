@@ -4,24 +4,171 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0f1a3d">
   <title>Secret Santa</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header>
-    <a class="brand" href="#/">🎅 Secret Santa</a>
-  </header>
-  <main id="app"></main>
-  <footer>Le estrazioni sono cifrate nel tuo browser: sul server non c'è nulla di leggibile.</footer>
+  <div class="decor" aria-hidden="true">
+    <div class="garland" id="garland"></div>
+    <div class="moon"></div>
+    <div class="flakes" id="flakes"></div>
+  </div>
 
-  <dialog id="confirm">
+  <header class="top">
+    <a class="brand" href="#/"><img src="/favicon.svg" alt="" width="28" height="28">Secret Santa</a>
+  </header>
+
+  <main id="app"></main>
+
+  <footer class="ground">
+    <svg class="hill" viewBox="0 0 390 240" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 70 C80 20 150 30 210 58 C270 86 330 70 390 40 V240 H0 Z"/>
+    </svg>
+    <svg class="trees" viewBox="0 0 100 80" aria-hidden="true">
+      <path d="M4 68 L22 20 L40 68 Z M8 46 L22 6 L36 46 Z" fill="#1f8a62"/>
+      <rect x="18" y="68" width="8" height="12" fill="#6b4226"/>
+      <path d="M58 64 L70 32 L82 64 Z M61 48 L70 22 L79 48 Z" fill="#167052"/>
+      <rect x="67" y="64" width="6" height="9" fill="#6b4226"/>
+    </svg>
+    <svg class="gifts" viewBox="0 0 170 112" aria-hidden="true">
+      <rect x="4" y="68" width="44" height="34" rx="4" fill="#1f8a62"/>
+      <rect y="60" width="52" height="12" rx="4" fill="#27a273"/>
+      <rect x="21" y="60" width="10" height="42" fill="#fff"/>
+      <g transform="translate(50 0)">
+        <rect x="18" y="52" width="84" height="56" rx="6" fill="#cf2a30"/>
+        <rect x="10" y="36" width="100" height="22" rx="6" fill="#e23b3b"/>
+        <rect x="52" y="36" width="16" height="72" fill="#ffc94d"/>
+        <path d="M60 36 C40 6 18 20 34 36 Z M60 36 C80 6 102 20 86 36 Z" fill="#ffc94d"/>
+      </g>
+    </svg>
+    <p class="foot">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      Le estrazioni sono cifrate nel tuo browser: sul server non c'è nulla di leggibile.
+    </p>
+  </footer>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <svg class="santa-face" width="72" height="72" viewBox="0 0 72 72" aria-hidden="true">
+      <circle cx="36" cy="36" r="36" fill="#eef2ff"/>
+      <path d="M22 30 Q28 8 50 20 L48 30 Z" fill="#e23b3b"/>
+      <circle cx="51" cy="19" r="5" fill="#fff" stroke="#cfd6ee" stroke-width="1.5"/>
+      <rect x="19" y="27" width="32" height="8" rx="4" fill="#fff" stroke="#cfd6ee" stroke-width="1.5"/>
+      <path d="M23 36 H47 V42 Q47 56 35 58 Q23 56 23 42 Z" fill="#f6c9a8"/>
+      <path d="M23 42 Q24 62 35 62 Q46 62 47 42 Q41 48 35 44 Q29 48 23 42 Z" fill="#fff" stroke="#cfd6ee" stroke-width="1.5"/>
+      <circle cx="30" cy="39" r="1.8" fill="#111a3a"/>
+      <circle cx="40" cy="39" r="1.8" fill="#111a3a"/>
+    </svg>
+    <h2 id="confirm-title"></h2>
     <p id="confirm-text"></p>
     <div class="actions">
-      <button type="button" class="secondary" id="confirm-no">Annulla</button>
-      <button type="button" id="confirm-yes">Sì, sono io</button>
+      <button type="button" class="btn outline" id="confirm-no">Annulla</button>
+      <button type="button" class="btn" id="confirm-yes">Sì, sono io</button>
     </div>
   </dialog>
+
+  <!-- One scallop of the string lights; app.js repeats it across the page width. -->
+  <template id="tpl-garland">
+    <svg width="130" height="56" viewBox="0 0 130 56">
+      <path d="M0 10 Q65 46 130 10" fill="none" stroke="#3a4a8c" stroke-width="2"/>
+      <circle cx="30" cy="27" r="5"/><circle cx="65" cy="33" r="5"/><circle cx="100" cy="27" r="5"/>
+    </svg>
+  </template>
+
+  <!-- The reveal: Santa flies by, drops the gift, the gift opens on the name. Timings live in style.css. -->
+  <template id="tpl-scene">
+    <section class="scene">
+      <div class="scene-moon" aria-hidden="true"></div>
+      <div class="scene-head">
+        <span class="eyebrow" data-slot="group"></span>
+        <h1 data-slot="hello"></h1>
+        <p class="early">Babbo Natale sta arrivando…</p>
+      </div>
+      <div class="rays" aria-hidden="true"><div class="spin"></div></div>
+      <svg class="scene-hill" viewBox="0 0 390 270" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 60 C80 14 150 22 210 48 C270 74 330 60 390 34 V270 H0 Z"/>
+      </svg>
+      <div class="reveal-name">
+        <span>Devi fare il regalo a</span>
+        <strong data-slot="receiver"></strong>
+      </div>
+      <div class="gift" aria-hidden="true">
+        <div class="gift-in">
+          <div class="gift-body"><i class="gift-dark"></i><i class="gift-ribbon"></i></div>
+          <div class="lid">
+            <svg class="bow" width="100" height="44" viewBox="0 0 100 44"><path d="M50 42 C30 0 0 14 18 40 Z M50 42 C70 0 100 14 82 40 Z" fill="#ffc94d"/><circle cx="50" cy="38" r="8" fill="#e6a91f"/></svg>
+            <i class="lid-top"></i><i class="lid-ribbon"></i>
+          </div>
+        </div>
+      </div>
+      <div class="sparks" aria-hidden="true">
+        <i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i>
+      </div>
+      <div class="fly" aria-hidden="true">
+        <div class="fly-scale">
+          <div class="bob">
+            <i class="reins"></i>
+            <svg class="sleigh" width="136" height="96" viewBox="0 0 170 120">
+              <ellipse cx="52" cy="46" rx="22" ry="24" fill="#1f8a62"/>
+              <rect x="38" y="12" width="16" height="16" rx="2" fill="#ffc94d" transform="rotate(-12 46 20)"/>
+              <rect x="56" y="16" width="14" height="12" rx="2" fill="#ff5a5f"/>
+              <ellipse cx="100" cy="52" rx="18" ry="22" fill="#e23b3b"/>
+              <circle cx="106" cy="24" r="11" fill="#f6c9a8"/>
+              <path d="M95 24 Q96 46 108 46 Q120 44 118 26 Q112 32 106 28 Q100 32 95 24 Z" fill="#fff"/>
+              <circle cx="111" cy="21" r="1.6" fill="#111a3a"/>
+              <path d="M96 19 Q100 2 116 12 L117 19 Z" fill="#e23b3b"/>
+              <path d="M102 8 Q88 3 83 14" stroke="#e23b3b" stroke-width="7" fill="none" stroke-linecap="round"/>
+              <circle cx="82" cy="16" r="4.5" fill="#fff"/>
+              <rect x="94" y="16" width="25" height="7" rx="3.5" fill="#fff"/>
+              <path d="M18 46 C16 82 38 92 58 92 L132 92 C148 92 154 80 154 62 L124 62 L124 70 L64 70 C48 70 42 58 40 44 C38 32 20 32 18 46 Z" fill="#b31f28"/>
+              <path d="M26 62 C30 80 44 84 58 84 L134 84" stroke="#ffc94d" stroke-width="3" fill="none" stroke-linecap="round"/>
+              <path d="M102 50 L130 56" stroke="#e23b3b" stroke-width="9" stroke-linecap="round"/>
+              <circle cx="132" cy="56" r="5" fill="#111a3a"/>
+              <path d="M26 110 L138 110 Q158 110 158 94" stroke="#ffc94d" stroke-width="4" fill="none" stroke-linecap="round"/>
+              <path d="M56 92 V110 M122 92 V110" stroke="#ffc94d" stroke-width="4"/>
+            </svg>
+            <!-- app.js clones this reindeer twice. -->
+            <svg class="deer" width="88" height="73" viewBox="0 0 120 100">
+              <rect class="leg-b" x="36" y="58" width="6" height="32" rx="3" fill="#7d4a26"/>
+              <rect class="leg-a" x="76" y="58" width="6" height="32" rx="3" fill="#7d4a26"/>
+              <rect class="leg-a" x="30" y="58" width="6" height="32" rx="3" fill="#a8693a"/>
+              <rect class="leg-b" x="70" y="58" width="6" height="32" rx="3" fill="#a8693a"/>
+              <ellipse cx="24" cy="46" rx="5" ry="4" fill="#f3e3cf"/>
+              <ellipse cx="55" cy="52" rx="30" ry="14" fill="#a8693a"/>
+              <path d="M70 46 L90 20 L102 30 L86 58 Z" fill="#a8693a"/>
+              <path d="M95 16 L91 3 M93 9 L86 6 M100 15 L103 2 M102 8 L109 5" stroke="#f3e3cf" stroke-width="3" stroke-linecap="round" fill="none"/>
+              <ellipse cx="88" cy="17" rx="6" ry="3" transform="rotate(-30 88 17)" fill="#8f5630"/>
+              <ellipse cx="100" cy="24" rx="13" ry="9" fill="#a8693a"/>
+              <circle cx="103" cy="22" r="1.6" fill="#111a3a"/>
+              <circle class="nose" cx="112" cy="25" r="4"/>
+              <path d="M78 38 L92 48" stroke="#e23b3b" stroke-width="5" stroke-linecap="round"/>
+              <circle cx="86" cy="47" r="3" fill="#ffc94d"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+      <div class="scene-actions">
+        <p class="scene-warn" role="alert">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>
+          <span>Questa schermata si vede una volta sola: scarica il bigliettino prima di chiuderla.</span>
+        </p>
+        <button type="button" class="btn" data-act="download">Scarica il bigliettino</button>
+        <button type="button" class="btn-link" data-act="replay">Rivedi l'animazione</button>
+      </div>
+      <!-- Shown by style.css on a phone held sideways, where the scene does not fit. -->
+      <div class="rotate" role="status">
+        <svg width="72" height="72" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="24" y="10" width="28" height="48" rx="6"/><path d="M35 50h6"/>
+          <path d="M10 44a26 26 0 0 0 10 16M20 60l-8 1M20 60l-1-8"/>
+        </svg>
+        <h2>Gira il telefono in verticale</h2>
+        <p>Babbo Natale ha bisogno di spazio per atterrare.</p>
+      </div>
+    </section>
+  </template>
 
   <noscript>Questa app ha bisogno di JavaScript.</noscript>
   <script src="/app.js" type="module"></script>
