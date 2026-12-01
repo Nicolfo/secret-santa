@@ -27,8 +27,10 @@ stores unreadable data, so not even whoever runs the database can tell who gives
 2. **Share**: you get an invite link. Whoever opens it joins the group directly: there are no passwords or
    codes to remember.
 3. **Find out your name**: each participant picks their own name, Santa flies by on his sleigh and delivers
-   the gift that holds the drawn name. The screen is shown only once, but the card can be downloaded as an
-   image.
+   the gift that holds the drawn name. The screen is shown only once, but the card can be saved as an
+   image: it opens in a dialog with *Download* and *Share* buttons where the browser supports them. On the
+   iPhone and in in-app browsers (Telegram, Instagram…), where downloads do not work, it is saved with a
+   long press on the image.
 4. A name that has been picked can no longer be selected by anyone.
 
 The interface is in Italian and English: it starts in Italian when the browser is in Italian, in English for

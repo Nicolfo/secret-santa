@@ -27,8 +27,10 @@ conserva solo dati illeggibili, quindi nemmeno chi amministra il database può s
 2. **Condividi**: ottieni un link di invito. Chi lo apre entra direttamente nel gruppo: non ci sono
    password né codici da ricordare.
 3. **Scopri il tuo bigliettino**: ogni partecipante sceglie il proprio nome, Babbo Natale passa con la slitta
-   e gli consegna il regalo che contiene il nome estratto. La schermata si vede una volta sola, ma si può
-   scaricare il bigliettino come immagine.
+   e gli consegna il regalo che contiene il nome estratto. La schermata si vede una volta sola, ma il
+   bigliettino si può salvare come immagine: si apre in un riquadro con i pulsanti *Scarica* e *Condividi*
+   dove il browser li supporta. Su iPhone e nei browser interni delle app (Telegram, Instagram…), dove il
+   download non funziona, si salva tenendo premuta l'immagine.
 4. Un nome già scelto non è più selezionabile da nessuno.
 
 L'interfaccia è in italiano e in inglese: parte in italiano se il browser è in italiano, in inglese per ogni
