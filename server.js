@@ -5,11 +5,11 @@
 // the server, so neither the database nor the logs are enough to read a draw.
 // The server only knows: how many participants a group has and which positions were claimed.
 import http from 'node:http';
-import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { connect } from './db.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
@@ -18,7 +18,7 @@ const MAX_PARTICIPANTS = 100;
 const MAX_BODY = 256 * 1024;
 // After a name is claimed the encrypted draw stays only until the browser confirms it was shown,
 // or for this long if the confirmation never arrives. Then it is erased for good.
-const CLAIM_GRACE_MS = 10 * 60 * 1000;
+const CLAIM_GRACE = '10 minutes'; // Postgres interval
 const MAX_AUTH_FAILURES = 20;
 const AUTH_FAILURE_WINDOW_MS = 10 * 60 * 1000;
 
@@ -55,75 +55,54 @@ class HttpError extends Error {
   }
 }
 
-function openDatabase(dbPath) {
-  if (dbPath !== ':memory:') mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new DatabaseSync(dbPath);
-  // secure_delete overwrites erased draws with zeros instead of leaving them in free pages.
-  db.exec(`
-    PRAGMA foreign_keys = ON;
-    PRAGMA secure_delete = ON;
-    CREATE TABLE IF NOT EXISTS groups (
-      code       TEXT PRIMARY KEY,
-      salt       TEXT NOT NULL,
-      auth_hash  BLOB NOT NULL,
-      name       TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS participants (
-      group_code TEXT NOT NULL REFERENCES groups(code) ON DELETE CASCADE,
-      idx        INTEGER NOT NULL,
-      name       TEXT NOT NULL,
-      assignment TEXT,
-      claim_hash BLOB,
-      claimed_at INTEGER,
-      PRIMARY KEY (group_code, idx)
-    );
-  `);
-  // Databases created before the description existed.
-  const columns = db.prepare('PRAGMA table_info(groups)').all().map((column) => column.name);
-  if (!columns.includes('description')) db.exec('ALTER TABLE groups ADD COLUMN description TEXT');
-  return db;
-}
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS groups (
+     code        TEXT PRIMARY KEY,
+     salt        TEXT NOT NULL,
+     auth_hash   BYTEA NOT NULL,
+     name        TEXT NOT NULL,
+     description TEXT,
+     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+   )`,
+  `CREATE TABLE IF NOT EXISTS participants (
+     group_code TEXT NOT NULL REFERENCES groups(code) ON DELETE CASCADE,
+     idx        INTEGER NOT NULL,
+     name       TEXT NOT NULL,
+     assignment TEXT,
+     claim_hash BYTEA,
+     claimed_at TIMESTAMPTZ,
+     PRIMARY KEY (group_code, idx)
+   )`,
+];
 
-export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
-  const db = openDatabase(dbPath);
+// `db` is anything with `query(text, params) -> { rows, rowCount }` (see db.js).
+export async function createApp({ db, groupTtlDays = 120 }) {
+  for (const statement of SCHEMA) await db.query(statement);
   const files = Object.fromEntries(
     Object.entries(STATIC).map(([url, [file, type]]) => [url, { body: readFileSync(path.join(ROOT, 'public', file)), type }]),
   );
   const authFailures = new Map(); // group code -> { count, resetAt }
 
-  const q = {
-    insertGroup: db.prepare('INSERT INTO groups (code, salt, auth_hash, name, description, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
-    insertParticipant: db.prepare('INSERT INTO participants (group_code, idx, name, assignment) VALUES (?, ?, ?, ?)'),
-    group: db.prepare('SELECT code, salt, auth_hash, name, description FROM groups WHERE code = ?'),
-    participants: db.prepare('SELECT idx, name, claimed_at FROM participants WHERE group_code = ? ORDER BY idx'),
-    participant: db.prepare('SELECT assignment, claim_hash, claimed_at FROM participants WHERE group_code = ? AND idx = ?'),
-    claim: db.prepare('UPDATE participants SET claim_hash = ?, claimed_at = ? WHERE group_code = ? AND idx = ? AND claimed_at IS NULL'),
-    erase: db.prepare('UPDATE participants SET assignment = NULL WHERE group_code = ? AND idx = ?'),
-    eraseStale: db.prepare('UPDATE participants SET assignment = NULL WHERE assignment IS NOT NULL AND claimed_at < ?'),
-    deleteOldGroups: db.prepare('DELETE FROM groups WHERE created_at < ?'),
-  };
-
-  function cleanup() {
+  async function cleanup() {
+    await db.query(
+      `UPDATE participants SET assignment = NULL WHERE assignment IS NOT NULL AND claimed_at < now() - $1::interval`,
+      [CLAIM_GRACE],
+    );
+    if (groupTtlDays > 0) await db.query(`DELETE FROM groups WHERE created_at < now() - make_interval(days => $1)`, [groupTtlDays]);
     const now = Date.now();
-    q.eraseStale.run(now - CLAIM_GRACE_MS);
-    if (groupTtlDays > 0) q.deleteOldGroups.run(now - groupTtlDays * 86_400_000);
     for (const [code, entry] of authFailures) if (entry.resetAt < now) authFailures.delete(code);
   }
-  cleanup();
-  const timer = setInterval(cleanup, 60_000);
+  await cleanup();
+  const timer = setInterval(() => cleanup().catch((err) => console.error('cleanup failed:', err.message)), 60_000);
   timer.unref();
 
   function newCode() {
-    for (let attempt = 0; attempt < 20; attempt++) {
-      let code = '';
-      for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
-      if (!q.group.get(code)) return code;
-    }
-    throw new HttpError(503, 'Impossibile generare un codice, riprova');
+    let code = '';
+    for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+    return code;
   }
 
-  function createGroup(body) {
+  async function createGroup(body) {
     const { salt, auth, name, description, participants } = body ?? {};
     if (!SALT.test(salt) || !TOKEN.test(auth) || !BLOB.test(name) || !DESCRIPTION_BLOB.test(description)) throw new HttpError(400, 'Richiesta non valida');
     if (!Array.isArray(participants) || participants.length < 3 || participants.length > MAX_PARTICIPANTS) {
@@ -132,23 +111,29 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
     for (const p of participants) {
       if (!BLOB.test(p?.name) || !BLOB.test(p?.assignment)) throw new HttpError(400, 'Richiesta non valida');
     }
-    const code = newCode();
-    db.exec('BEGIN');
-    try {
-      q.insertGroup.run(code, salt, sha256(auth), name, description, Date.now());
-      participants.forEach((p, idx) => q.insertParticipant.run(code, idx, p.name, p.assignment));
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
+    // One statement, so the group and its participants are stored together or not at all.
+    // No row inserted means the random code is already taken: try another one.
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const code = newCode();
+      const { rowCount } = await db.query(
+        `WITH new_group AS (
+           INSERT INTO groups (code, salt, auth_hash, name, description) VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (code) DO NOTHING RETURNING code
+         )
+         INSERT INTO participants (group_code, idx, name, assignment)
+         SELECT new_group.code, item.position - 1, item.name, item.assignment
+         FROM new_group, unnest($6::text[], $7::text[]) WITH ORDINALITY AS item(name, assignment, position)`,
+        [code, salt, sha256(auth), name, description, participants.map((p) => p.name), participants.map((p) => p.assignment)],
+      );
+      if (rowCount > 0) return { code };
     }
-    return { code };
+    throw new HttpError(503, 'Impossibile generare un codice, riprova');
   }
 
-  function findGroup(code) {
-    const group = q.group.get(code);
-    if (!group) throw new HttpError(404, 'Gruppo non trovato');
-    return group;
+  async function findGroup(code) {
+    const { rows } = await db.query('SELECT code, salt, auth_hash, name, description FROM groups WHERE code = $1', [code]);
+    if (!rows[0]) throw new HttpError(404, 'Gruppo non trovato');
+    return rows[0];
   }
 
   // Proof of knowing the group password: the browser sends a token derived from it,
@@ -164,40 +149,53 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
     throw new HttpError(401, 'Password errata');
   }
 
-  function groupView(group) {
+  async function groupView(group) {
+    const { rows } = await db.query(
+      'SELECT idx, name, claimed_at IS NOT NULL AS claimed FROM participants WHERE group_code = $1 ORDER BY idx',
+      [group.code],
+    );
     return {
       name: group.name,
       description: group.description,
-      participants: q.participants.all(group.code).map((p) => ({ index: p.idx, name: p.name, claimed: p.claimed_at != null })),
+      participants: rows.map((p) => ({ index: p.idx, name: p.name, claimed: p.claimed })),
     };
   }
 
-  function readClaim(group, body) {
+  function readClaim(body) {
     const { index, token } = body ?? {};
-    if (!Number.isInteger(index) || !TOKEN.test(token)) throw new HttpError(400, 'Richiesta non valida');
-    const row = q.participant.get(group.code, index);
-    if (!row) throw new HttpError(404, 'Partecipante non trovato');
-    return { index, hash: sha256(token), row };
+    if (!Number.isInteger(index) || index < 0 || index >= MAX_PARTICIPANTS || !TOKEN.test(token)) throw new HttpError(400, 'Richiesta non valida');
+    return { index, hash: sha256(token) };
   }
 
-  // First claim wins. The same browser may repeat the request (same token) if the answer got
-  // lost, until it confirms with /ack or the grace period ends. Nobody else can.
-  function claim(group, body) {
-    const { index, hash, row } = readClaim(group, body);
-    const now = Date.now();
-    if (row.claimed_at == null) {
-      q.claim.run(hash, now, group.code, index);
-      return { assignment: row.assignment };
-    }
-    const stillReadable = row.assignment != null && now - row.claimed_at < CLAIM_GRACE_MS;
-    if (stillReadable && sameHash(hash, Buffer.from(row.claim_hash))) return { assignment: row.assignment };
+  // First claim wins: the UPDATE only matches a name nobody claimed yet, so two people choosing
+  // the same name at the same moment cannot both get it. The same browser may repeat the request
+  // (same token) if the answer got lost, until it confirms with /ack or the grace period ends.
+  async function claim(group, body) {
+    const { index, hash } = readClaim(body);
+    const first = await db.query(
+      `UPDATE participants SET claim_hash = $1, claimed_at = now()
+       WHERE group_code = $2 AND idx = $3 AND claimed_at IS NULL RETURNING assignment`,
+      [hash, group.code, index],
+    );
+    if (first.rows[0]) return { assignment: first.rows[0].assignment };
+    const retry = await db.query(
+      `SELECT assignment, (claim_hash = $1 AND claimed_at > now() - $4::interval) AS readable
+       FROM participants WHERE group_code = $2 AND idx = $3`,
+      [hash, group.code, index, CLAIM_GRACE],
+    );
+    if (!retry.rows[0]) throw new HttpError(404, 'Partecipante non trovato');
+    const { assignment, readable } = retry.rows[0];
+    if (assignment != null && readable) return { assignment };
     throw new HttpError(409, 'Questo nome è già stato scelto');
   }
 
-  function ack(group, body) {
-    const { index, hash, row } = readClaim(group, body);
-    if (row.claim_hash == null || !sameHash(hash, Buffer.from(row.claim_hash))) throw new HttpError(403, 'Non autorizzato');
-    q.erase.run(group.code, index);
+  async function ack(group, body) {
+    const { index, hash } = readClaim(body);
+    const { rowCount } = await db.query(
+      'UPDATE participants SET assignment = NULL WHERE group_code = $1 AND idx = $2 AND claim_hash = $3',
+      [group.code, index, hash],
+    );
+    if (rowCount === 0) throw new HttpError(403, 'Non autorizzato');
     return { ok: true };
   }
 
@@ -221,7 +219,7 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
     const match = /^\/api\/groups\/([A-Z2-9]{6})(\/salt|\/claim|\/ack)?$/.exec(pathname);
     if (!match) throw new HttpError(404, 'Non trovato');
     const [, code, action] = match;
-    const group = findGroup(code);
+    const group = await findGroup(code);
     if (action === '/salt' && req.method === 'GET') return { salt: group.salt };
     authorize(req, group);
     if (!action && req.method === 'GET') return groupView(group);
@@ -234,6 +232,11 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
     const { pathname } = new URL(req.url, 'http://localhost');
     if (pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+      return;
+    }
+    if (pathname === '/readyz') {
+      const ready = await db.query('SELECT 1').then(() => true, () => false);
+      res.writeHead(ready ? 200 : 503, { 'Content-Type': 'text/plain' }).end(ready ? 'ok' : 'database non raggiungibile');
       return;
     }
     if (pathname.startsWith('/api/')) {
@@ -258,19 +261,33 @@ export function createApp({ dbPath = ':memory:', groupTtlDays = 120 } = {}) {
     res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': file.type, 'Cache-Control': 'no-cache' });
     res.end(req.method === 'HEAD' ? undefined : file.body);
   });
-  server.on('close', () => {
-    clearInterval(timer);
-    db.close();
-  });
+  server.on('close', () => clearInterval(timer));
   return server;
 }
 
+// The database may come up after the app (first install, node reboot): wait for it instead of crashing.
+async function start(db, options) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await createApp({ db, ...options });
+    } catch (err) {
+      if (attempt === 30) throw err;
+      console.error(`database non pronto (${err.message}), riprovo tra 2 secondi`);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (!process.env.DATABASE_URL) {
+    console.error('DATABASE_URL mancante (es. postgresql://utente:password@host:5432/secret_santa)');
+    process.exit(1);
+  }
   const port = Number(process.env.PORT ?? 8080);
-  const server = createApp({
-    dbPath: process.env.DB_PATH ?? path.join(ROOT, 'data', 'secret-santa.db'),
-    groupTtlDays: Number(process.env.GROUP_TTL_DAYS ?? 120),
-  });
+  const db = connect(process.env.DATABASE_URL);
+  const server = await start(db, { groupTtlDays: Number(process.env.GROUP_TTL_DAYS ?? 120) });
   server.listen(port, () => console.log(`secret-santa in ascolto sulla porta ${port}`));
-  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => server.close(() => process.exit(0)));
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, () => server.close(() => db.close().finally(() => process.exit(0))));
+  }
 }

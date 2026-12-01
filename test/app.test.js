@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
 import { createApp } from '../server.js';
 import {
   buildGroup, deriveMasterKey, drawAssignments, fromBase64Url, keysFromMaster, open, randomBytes, toBase64Url,
@@ -7,13 +8,25 @@ import {
 
 let server;
 let base;
+let postgres;
 
+// Real Postgres compiled to WebAssembly, running inside the test process: no server to start.
 before(async () => {
-  server = createApp();
+  postgres = new PGlite();
+  const db = {
+    query: async (text, params) => {
+      const result = await postgres.query(text, params);
+      return { rows: result.rows, rowCount: result.affectedRows || result.rows.length };
+    },
+  };
+  server = await createApp({ db });
   await new Promise((resolve) => server.listen(0, resolve));
   base = `http://localhost:${server.address().port}`;
 });
-after(() => server.close());
+after(async () => {
+  server.close();
+  await postgres.close();
+});
 
 async function call(path, { method = 'GET', auth, body } = {}) {
   const response = await fetch(base + path, {
@@ -108,4 +121,30 @@ test('a group without description stores a blob of the same size as one with it'
   const withText = await buildGroup('Con', 'password giusta', ['A', 'B', 'C'], 'Una descrizione');
   assert.equal(without.body.description.length, withText.body.description.length);
   assert.equal((await call('/api/groups', { method: 'POST', body: without.body })).status, 200);
+});
+
+test('two people choosing the same name at the same moment: only one gets it', async () => {
+  const { body } = await buildGroup('Gara', 'password giusta', ['A', 'B', 'C']);
+  const { data: { code } } = await call('/api/groups', { method: 'POST', body });
+  const attempts = await Promise.all(
+    Array.from({ length: 8 }, () => call(`/api/groups/${code}/claim`, { method: 'POST', auth: body.auth, body: { index: 1, token: newToken() } })),
+  );
+  assert.equal(attempts.filter((a) => a.status === 200).length, 1);
+  assert.equal(attempts.filter((a) => a.status === 409).length, 7);
+});
+
+test('claims left unconfirmed are erased and old groups deleted', async () => {
+  const { body } = await buildGroup('Vecchio', 'password giusta', ['A', 'B', 'C']);
+  const { data: { code } } = await call('/api/groups', { method: 'POST', body });
+  const token = newToken();
+  await call(`/api/groups/${code}/claim`, { method: 'POST', auth: body.auth, body: { index: 0, token } });
+
+  await postgres.query(`UPDATE participants SET claimed_at = now() - interval '11 minutes' WHERE group_code = $1 AND idx = 0`, [code]);
+  assert.equal((await call(`/api/groups/${code}/claim`, { method: 'POST', auth: body.auth, body: { index: 0, token } })).status, 409);
+
+  // Cleanup runs when the app starts (and then every minute).
+  await postgres.query(`UPDATE groups SET created_at = now() - interval '121 days' WHERE code = $1`, [code]);
+  const second = await createApp({ db: { query: async (t, p) => { const r = await postgres.query(t, p); return { rows: r.rows, rowCount: r.affectedRows }; } } });
+  second.close();
+  assert.equal((await call(`/api/groups/${code}/salt`)).status, 404);
 });

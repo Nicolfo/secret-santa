@@ -1,17 +1,22 @@
 Secret Santa deployed!
 
-Access: https://{{ .Values.ingress.externalName }}
+Access: http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.externalName }}
 
-Check rollout:
+Check rollout (the app waits for Postgres, the first start can take a minute):
   kubectl rollout status deployment/{{ .Release.Name }} -n {{ .Release.Namespace }}
-  kubectl logs deployment/{{ .Release.Name }} -n {{ .Release.Namespace }}
-
-{{- if .Values.persistence.enabled }}
-
-Data: PVC {{ .Release.Name }}-data (kept on uninstall). It holds only ciphertext.
-{{- else }}
-
-WARNING: persistence is disabled, every group is lost when the pod restarts.
+  kubectl get cluster {{ .Release.Name }}-cluster -n {{ .Release.Namespace }}
+{{- if .Values.ingress.tls.enabled }}
+  kubectl get certificate {{ .Values.ingress.tls.secretName }} -n {{ .Release.Namespace }}
 {{- end }}
 
+Database: CloudNativePG cluster {{ .Release.Name }}-cluster (kept on uninstall), credentials in
+Secret {{ .Release.Name }}-cluster-app. It holds only ciphertext. No backups are configured.
+
+{{- if .Values.ingress.tls.enabled }}
+
+WARNING: the certificate is issued only if {{ .Values.ingress.externalName }} resolves to this
+cluster and the ClusterIssuer named in ingress.annotations exists.
+{{- else }}
+
 WARNING: the app only works over https (browser encryption needs a secure origin).
+{{- end }}

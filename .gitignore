@@ -2,5 +2,7 @@ data/
 node_modules/
 .env*
 helm/values-secret.yaml
+helm/charts/
+*.tgz
 .idea/
 *.iml

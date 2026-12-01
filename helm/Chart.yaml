@@ -2,5 +2,13 @@ apiVersion: v2
 name: secret-santa
 description: Secret Santa a gruppi, con estrazioni cifrate nel browser
 type: application
-version: 1.0.0
-appVersion: "1.0.0"
+version: 2.0.0
+appVersion: "2.0.0"
+home: https://secret-santa.cloud
+sources:
+  - https://github.com/Nicolfo/secret-santa
+dependencies:
+  # Postgres, managed by the CloudNativePG operator (must already be installed in the cluster).
+  - name: cluster
+    version: 0.6.0
+    repository: https://cloudnative-pg.io/charts/
