@@ -7,16 +7,16 @@ conserva solo dati illeggibili, quindi nemmeno chi amministra il database può s
 
 **Provala:** <https://secret-santa.cloud>
 
-![La home: «Pesca un nome. Il resto è un segreto.»](docs/screenshots/home.png)
+![La home: «Pesca un nome. Il resto è un segreto.»](docs/screenshots/it/home.png)
 
 | Scegli il tuo nome | Arriva Babbo Natale | Il regalo si apre |
 | --- | --- | --- |
-| ![Pagina del gruppo con i nomi da scegliere](docs/screenshots/gruppo.png) | ![Babbo Natale in slitta lascia cadere il regalo](docs/screenshots/slitta.png) | ![Il regalo aperto mostra il nome estratto](docs/screenshots/regalo.png) |
+| ![Pagina del gruppo con i nomi da scegliere](docs/screenshots/it/group.png) | ![Babbo Natale in slitta lascia cadere il regalo](docs/screenshots/it/sleigh.png) | ![Il regalo aperto mostra il nome estratto](docs/screenshots/it/gift.png) |
 
 <p align="center">
-  <img src="docs/screenshots/mobile-home.png" alt="Home su telefono" width="240">
-  <img src="docs/screenshots/mobile-gruppo.png" alt="Scelta del nome su telefono" width="240">
-  <img src="docs/screenshots/mobile-regalo.png" alt="Nome estratto su telefono" width="240">
+  <img src="docs/screenshots/it/mobile-home.png" alt="Home su telefono" width="240">
+  <img src="docs/screenshots/it/mobile-group.png" alt="Scelta del nome su telefono" width="240">
+  <img src="docs/screenshots/it/mobile-gift.png" alt="Nome estratto su telefono" width="240">
 </p>
 
 ## Come funziona

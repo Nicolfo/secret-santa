@@ -7,16 +7,16 @@ stores unreadable data, so not even whoever runs the database can tell who gives
 
 **Try it:** <https://secret-santa.cloud>
 
-![The home page (screenshots show the Italian interface)](docs/screenshots/home.png)
+![The home page: “Draw a name. The rest is a secret.”](docs/screenshots/en/home.png)
 
 | Pick your name | Santa arrives | The gift opens |
 | --- | --- | --- |
-| ![Group page with the names to pick from](docs/screenshots/gruppo.png) | ![Santa on his sleigh drops the gift](docs/screenshots/slitta.png) | ![The open gift shows the drawn name](docs/screenshots/regalo.png) |
+| ![Group page with the names to pick from](docs/screenshots/en/group.png) | ![Santa on his sleigh drops the gift](docs/screenshots/en/sleigh.png) | ![The open gift shows the drawn name](docs/screenshots/en/gift.png) |
 
 <p align="center">
-  <img src="docs/screenshots/mobile-home.png" alt="Home page on a phone" width="240">
-  <img src="docs/screenshots/mobile-gruppo.png" alt="Picking a name on a phone" width="240">
-  <img src="docs/screenshots/mobile-regalo.png" alt="Drawn name on a phone" width="240">
+  <img src="docs/screenshots/en/mobile-home.png" alt="Home page on a phone" width="240">
+  <img src="docs/screenshots/en/mobile-group.png" alt="Picking a name on a phone" width="240">
+  <img src="docs/screenshots/en/mobile-gift.png" alt="Drawn name on a phone" width="240">
 </p>
 
 ## How it works
