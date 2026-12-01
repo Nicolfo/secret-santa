@@ -1,7 +1,7 @@
 // Secret Santa server.
 //
 // The server is a "blind" store: every name and every draw arrives already encrypted by the
-// browser (AES-GCM, key derived from the group password). The key and the password never reach
+// browser (AES-GCM, with a random key that travels only in the invite link). The key never reaches
 // the server, so neither the database nor the logs are enough to read a draw.
 // The server only knows: how many participants a group has and which positions were claimed.
 import http from 'node:http';
@@ -36,6 +36,7 @@ const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/crypto.js': ['crypto.js', 'text/javascript; charset=utf-8'],
+  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/style.css':['style.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
   ...Object.fromEntries(
@@ -143,7 +144,7 @@ export async function createApp({ db, groupTtlDays = 120 }) {
     return rows[0];
   }
 
-  // Proof of knowing the group password: the browser sends a token derived from it,
+  // Proof of having the invite link: the browser sends a token derived from the key in it,
   // the database only holds the hash of that token.
   function authorize(req, group) {
     const now = Date.now();
@@ -153,7 +154,7 @@ export async function createApp({ db, groupTtlDays = 120 }) {
     const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
     if (token && sameHash(sha256(token), Buffer.from(group.auth_hash))) return;
     authFailures.set(group.code, { count: (entry?.count ?? 0) + 1, resetAt: entry?.resetAt ?? now + AUTH_FAILURE_WINDOW_MS });
-    throw new HttpError(401, 'Password errata');
+    throw new HttpError(401, 'Link di invito non valido');
   }
 
   async function groupView(group) {

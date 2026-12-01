@@ -1,14 +1,13 @@
-// All the cryptography runs here, in the browser. The server never sees the password,
-// the keys or any readable name.
+// All the cryptography runs here, in the browser. The server never sees the keys or any readable name.
 //
-//   password + salt --PBKDF2--> master key --HKDF--> auth token (proves you know the password)
-//                                          \--HKDF--> AES-GCM key (encrypts names and draws)
+//   master key (32 random bytes) --HKDF--> auth token (proves you have the invite link)
+//                                \--HKDF--> AES-GCM key (encrypts names and draws)
 //
 // The invite link carries the master key after the "#", a part of the URL browsers never send.
+// There is no password: the link is the only way into a group.
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const PBKDF2_ITERATIONS = 600_000;
 // Every text is padded to this size before encryption, so the length of a name leaks nothing.
 export const MAX_TEXT_BYTES = 64;
 // The description gets a larger fixed size. It is always stored, even when empty, so the server
@@ -24,12 +23,6 @@ export const fromBase64Url = (text) =>
 export const randomBytes = (length) => crypto.getRandomValues(new Uint8Array(length));
 
 export const byteLength = (text) => encoder.encode(text).length;
-
-export async function deriveMasterKey(password, salt) {
-  const material = await crypto.subtle.importKey('raw', encoder.encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS }, material, 256);
-  return new Uint8Array(bits);
-}
 
 export async function keysFromMaster(master) {
   const material = await crypto.subtle.importKey('raw', master, 'HKDF', false, ['deriveBits', 'deriveKey']);
@@ -83,10 +76,10 @@ export function drawAssignments(count) {
 }
 
 // Draws and encrypts a whole group. Returns the body for POST /api/groups and the master key.
-export async function buildGroup(groupName, password, names, description = '') {
-  const saltBytes = randomBytes(16);
-  const salt = toBase64Url(saltBytes);
-  const master = await deriveMasterKey(password, saltBytes);
+export async function buildGroup(groupName, names, description = '') {
+  // The salt no longer feeds a key derivation: it is the group's random id inside every `context`.
+  const salt = toBase64Url(randomBytes(16));
+  const master = randomBytes(32);
   const { auth, key } = await keysFromMaster(master);
   const receivers = drawAssignments(names.length);
   const participants = await Promise.all(

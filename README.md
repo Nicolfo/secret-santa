@@ -7,28 +7,34 @@ conserva solo dati illeggibili, quindi nemmeno chi amministra il database può s
 
 ## Come funziona
 
-1. **Crea un gruppo**: scegli nome, password, lista dei partecipanti (da 3 a 100) e, se vuoi, una descrizione
+1. **Crea un gruppo**: scegli nome, lista dei partecipanti (da 3 a 100) e, se vuoi, una descrizione
    (budget, data dello scambio…) che i partecipanti leggono quando scelgono il proprio nome. L'estrazione avviene
    subito: ognuno riceve un regalo da una sola persona e nessuno pesca se stesso.
-2. **Condividi**: ottieni un link di invito e un codice di 6 caratteri. Chi apre il link entra
-   direttamente; chi usa il codice deve inserire anche la password.
+2. **Condividi**: ottieni un link di invito. Chi lo apre entra direttamente nel gruppo: non ci sono
+   password né codici da ricordare.
 3. **Scopri il tuo bigliettino**: ogni partecipante sceglie il proprio nome, Babbo Natale passa con la slitta
    e gli consegna il regalo che contiene il nome estratto. La schermata si vede una volta sola, ma si può
    scaricare il bigliettino come immagine.
 4. Un nome già scelto non è più selezionabile da nessuno.
+
+L'interfaccia è in italiano e in inglese: parte in italiano se il browser è in italiano, in inglese per ogni
+altra lingua, e si cambia con il selettore IT / EN in alto ([`public/i18n.js`](public/i18n.js)).
 
 ## Sicurezza
 
 Tutta la crittografia gira nel browser ([`public/crypto.js`](public/crypto.js)):
 
 ```
-password + salt --PBKDF2 (600.000 iterazioni)--> chiave master
-chiave master --HKDF--> token di accesso   (dimostra che conosci la password)
+chiave master: 32 byte casuali, generati alla creazione del gruppo
+chiave master --HKDF--> token di accesso   (dimostra che hai il link di invito)
 chiave master --HKDF--> chiave AES-GCM     (cifra nomi ed estrazioni)
 ```
 
+Non c'è nessuna password: la chiave è casuale e viaggia solo nel link di invito, quindi non si può indovinare
+né provare per tentativi.
+
 - Il server riceve solo testo cifrato: nome e descrizione del gruppo, nomi dei partecipanti ed estrazioni.
-  Password e chiavi non lo raggiungono mai; del token di accesso conserva solo l'hash.
+  Le chiavi non lo raggiungono mai; del token di accesso conserva solo l'hash.
 - Ogni testo è riempito a 64 byte prima della cifratura, così la lunghezza di un nome non rivela nulla.
   La descrizione è riempita a 1024 byte e salvata anche quando è vuota: il server non sa se un gruppo ne ha una.
 - Il link di invito porta la chiave master dopo il `#`, la parte dell'URL che il browser non invia al server.
@@ -38,13 +44,13 @@ chiave master --HKDF--> chiave AES-GCM     (cifra nomi ed estrazioni)
 
 Il server conosce solo quanti partecipanti ha un gruppo, quali posizioni sono già state scelte e quando.
 
-Non esiste recupero: senza password e senza link di invito le estrazioni non lette sono perse.
+Non esiste recupero: senza link di invito il gruppo non si può più aprire e le estrazioni non lette sono perse.
 
 ### Limiti
 
-- **Password debole**: chi ha una copia del database può provare password offline. Usa una password lunga.
-- **Link di invito**: contiene la chiave. Chi lo possiede insieme a una copia del database può decifrare
-  le estrazioni non ancora lette. Mandalo solo ai partecipanti.
+- **Link di invito**: contiene la chiave ed è l'unico modo per entrare. Chi lo possiede entra nel gruppo come
+  un partecipante e, con una copia del database, può decifrare le estrazioni non ancora lette. Mandalo solo ai
+  partecipanti e conservalo: se va perso non c'è modo di rigenerarlo.
 - **Codice servito**: chi controlla il server può distribuire JavaScript modificato. È un limite di ogni
   web app che cifra nel browser.
 - **Fiducia tra partecipanti**: niente impedisce a un partecipante di scegliere il nome di un altro.
@@ -116,8 +122,9 @@ La versione 1 salvava i dati in un file SQLite. Per portare i gruppi esistenti s
 DATABASE_URL=postgresql://... node scripts/migrate-from-sqlite.js secret-santa.db
 ```
 
-Lo script copia solo testo cifrato e salta i gruppi già presenti. Password e chiavi restano valide; nei link di
-invito già condivisi va sostituito l'hostname, se è cambiato.
+Lo script copia solo testo cifrato e salta i gruppi già presenti. Le chiavi restano valide; nei link di
+invito già condivisi va sostituito l'hostname, se è cambiato. I gruppi creati con una password si aprono
+solo dal link di invito: l'accesso con codice e password non esiste più.
 
 ## Licenza
 

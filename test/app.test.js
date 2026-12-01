@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { createApp } from '../server.js';
 import {
-  buildGroup, deriveMasterKey, drawAssignments, fromBase64Url, keysFromMaster, open, randomBytes, toBase64Url,
+  buildGroup, drawAssignments, keysFromMaster, open, randomBytes, toBase64Url,
 } from '../public/crypto.js';
 
 let server;
@@ -48,10 +48,10 @@ test('the draw gives every person exactly one gift and nobody draws themselves',
   }
 });
 
-test('full flow: create, join with the password, claim each name once', async () => {
+test('full flow: create, join with the invite link, claim each name once', async () => {
   const names = ['Anna', 'Luca', 'Giulia', 'Marco', 'Sofia'];
   const description = 'Budget 20 €\nScambio alla cena del 24';
-  const { body } = await buildGroup('Natale in famiglia', 'una password lunga', names, description);
+  const { master, body } = await buildGroup('Natale in famiglia', names, description);
   const created = await call('/api/groups', { method: 'POST', body });
   assert.equal(created.status, 200);
   const { code } = created.data;
@@ -59,11 +59,11 @@ test('full flow: create, join with the password, claim each name once', async ()
 
   // Nothing readable reaches the server.
   const sent = JSON.stringify(body);
-  for (const text of [...names, 'Natale', 'password', 'Budget']) assert.ok(!sent.includes(text));
+  for (const text of [...names, 'Natale', 'Budget', toBase64Url(master)]) assert.ok(!sent.includes(text));
 
-  // Join like a participant who only has code + password.
+  // Join like a participant who only has the invite link: the group code and the master key.
   const { data: { salt } } = await call(`/api/groups/${code}/salt`);
-  const { auth, key } = await keysFromMaster(await deriveMasterKey('una password lunga', fromBase64Url(salt)));
+  const { auth, key } = await keysFromMaster(master);
   const group = await call(`/api/groups/${code}`, { auth });
   assert.equal(group.status, 200);
   assert.equal(await open(key, group.data.name, `${salt}|group`), 'Natale in famiglia');
@@ -96,10 +96,10 @@ test('full flow: create, join with the password, claim each name once', async ()
   assert.ok(after.data.participants.every((p) => p.claimed));
 });
 
-test('wrong password is rejected and locked out after too many attempts', async () => {
-  const { body } = await buildGroup('Ufficio', 'password giusta', ['A', 'B', 'C']);
+test('a wrong key is rejected and locked out after too many attempts', async () => {
+  const { body } = await buildGroup('Ufficio', ['A', 'B', 'C']);
   const { data: { code } } = await call('/api/groups', { method: 'POST', body });
-  const { auth: wrong } = await keysFromMaster(await deriveMasterKey('password sbagliata', fromBase64Url(body.salt)));
+  const { auth: wrong } = await keysFromMaster(randomBytes(32));
 
   assert.equal((await call(`/api/groups/${code}`, { auth: wrong })).status, 401);
   assert.equal((await call(`/api/groups/${code}`)).status, 401);
@@ -109,7 +109,7 @@ test('wrong password is rejected and locked out after too many attempts', async 
 });
 
 test('invalid requests are refused', async () => {
-  const { body } = await buildGroup('Pochi', 'password giusta', ['A', 'B', 'C']);
+  const { body } = await buildGroup('Pochi', ['A', 'B', 'C']);
   assert.equal((await call('/api/groups', { method: 'POST', body: { ...body, participants: body.participants.slice(0, 2) } })).status, 400);
   assert.equal((await call('/api/groups', { method: 'POST', body: { ...body, name: 'in chiaro' } })).status, 400);
   assert.equal((await call('/api/groups', { method: 'POST', body: { ...body, description: 'in chiaro' } })).status, 400);
@@ -117,14 +117,14 @@ test('invalid requests are refused', async () => {
 });
 
 test('a group without description stores a blob of the same size as one with it', async () => {
-  const without = await buildGroup('Senza', 'password giusta', ['A', 'B', 'C']);
-  const withText = await buildGroup('Con', 'password giusta', ['A', 'B', 'C'], 'Una descrizione');
+  const without = await buildGroup('Senza', ['A', 'B', 'C']);
+  const withText = await buildGroup('Con', ['A', 'B', 'C'], 'Una descrizione');
   assert.equal(without.body.description.length, withText.body.description.length);
   assert.equal((await call('/api/groups', { method: 'POST', body: without.body })).status, 200);
 });
 
 test('two people choosing the same name at the same moment: only one gets it', async () => {
-  const { body } = await buildGroup('Gara', 'password giusta', ['A', 'B', 'C']);
+  const { body } = await buildGroup('Gara', ['A', 'B', 'C']);
   const { data: { code } } = await call('/api/groups', { method: 'POST', body });
   const attempts = await Promise.all(
     Array.from({ length: 8 }, () => call(`/api/groups/${code}/claim`, { method: 'POST', auth: body.auth, body: { index: 1, token: newToken() } })),
@@ -134,7 +134,7 @@ test('two people choosing the same name at the same moment: only one gets it', a
 });
 
 test('claims left unconfirmed are erased and old groups deleted', async () => {
-  const { body } = await buildGroup('Vecchio', 'password giusta', ['A', 'B', 'C']);
+  const { body } = await buildGroup('Vecchio', ['A', 'B', 'C']);
   const { data: { code } } = await call('/api/groups', { method: 'POST', body });
   const token = newToken();
   await call(`/api/groups/${code}/claim`, { method: 'POST', auth: body.auth, body: { index: 0, token } });
@@ -156,7 +156,7 @@ test('serves the page and its self-hosted fonts under a CSP that allows them', a
   const html = await page.text();
   const fonts = [...html.matchAll(/href="(\/fonts\/[^"]+)"/g)].map((match) => match[1]);
   assert.ok(fonts.length > 0);
-  for (const url of [...fonts, '/style.css', '/app.js', '/crypto.js', '/favicon.svg']) {
+  for (const url of [...fonts, '/style.css', '/app.js', '/crypto.js', '/i18n.js', '/favicon.svg']) {
     const response = await fetch(base + url);
     assert.equal(response.status, 200, url);
     await response.arrayBuffer();

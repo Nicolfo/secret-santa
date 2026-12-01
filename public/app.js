@@ -1,12 +1,14 @@
 import {
-  MAX_DESCRIPTION_BYTES, MAX_TEXT_BYTES, buildGroup, byteLength, deriveMasterKey, fromBase64Url, keysFromMaster, open, randomBytes, toBase64Url,
+  MAX_DESCRIPTION_BYTES, MAX_TEXT_BYTES, buildGroup, byteLength, fromBase64Url, keysFromMaster, open, randomBytes, toBase64Url,
 } from './crypto.js';
+import { getLang, setLang, t, translate } from './i18n.js';
 
 const app = document.getElementById('app');
-const MIN_PASSWORD = 8;
 const MIN_PARTICIPANTS = 3;
 const MAX_PARTICIPANTS = 100;
 let refreshTimer = null;
+// Draws the current view again: used when the language changes.
+let redraw = () => {};
 
 // ---------------------------------------------------------------- helpers
 
@@ -29,6 +31,9 @@ function show(...nodes) {
   window.scrollTo(0, 0);
 }
 
+// The server answers in Italian: what the user reads is chosen here, from the status.
+const API_ERRORS = { 401: 'error.badLink', 404: 'error.notFound', 409: 'error.taken', 429: 'error.tooMany' };
+
 async function api(path, { method = 'GET', auth, body } = {}) {
   let response;
   try {
@@ -38,10 +43,10 @@ async function api(path, { method = 'GET', auth, body } = {}) {
       body: body && JSON.stringify(body),
     });
   } catch {
-    throw Object.assign(new Error('Connessione assente, riprova'), { network: true });
+    throw Object.assign(new Error(t('error.network')), { network: true });
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(data.error ?? 'Qualcosa è andato storto'), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(t(API_ERRORS[response.status] ?? 'error.generic')), { status: response.status });
   return data;
 }
 
@@ -91,13 +96,13 @@ function confirmDialog(title, text) {
   });
 }
 
-function copyButton(label, text, variant = '') {
-  const button = h('button', { type: 'button', class: `btn ${variant}`, onclick: async () => {
+function copyButton(label, text) {
+  const button = h('button', { type: 'button', class: 'btn', onclick: async () => {
     try {
       await navigator.clipboard.writeText(text);
-      button.textContent = 'Copiato ✓';
+      button.textContent = t('created.copied');
     } catch {
-      button.textContent = 'Seleziona il testo a mano';
+      button.textContent = t('created.copyFailed');
     }
     setTimeout(() => { button.textContent = label; }, 2000);
   } }, label);
@@ -105,8 +110,13 @@ function copyButton(label, text, variant = '') {
 }
 
 const inviteLink = (code, master) => `${location.origin}/#/g/${code}/${toBase64Url(master)}`;
-const backLink = () => h('a', { class: 'btn-link', href: '#/' }, '‹ Indietro');
-const template = (id) => document.getElementById(id).content.firstElementChild.cloneNode(true);
+const backLink = () => h('a', { class: 'btn-link', href: '#/' }, t('back'));
+
+function template(id) {
+  const node = document.getElementById(id).content.firstElementChild.cloneNode(true);
+  translate(node);
+  return node;
+}
 
 // String lights and snow. The CSP forbids inline styles in markup, so positions are set from here.
 function decorate() {
@@ -124,40 +134,51 @@ function decorate() {
   }
 }
 
+// The IT / EN switch in the header. What is typed in a form survives the change.
+function languageSwitch() {
+  const buttons = [...document.querySelectorAll('[data-lang]')];
+  const mark = () => buttons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.lang === getLang())));
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      if (button.dataset.lang === getLang()) return;
+      const typed = [...app.querySelectorAll('input[id], textarea[id]')].map((field) => [field.id, field.value]);
+      setLang(button.dataset.lang);
+      mark();
+      translate(document);
+      redraw();
+      for (const [id, value] of typed) {
+        const field = document.getElementById(id);
+        if (!field) continue;
+        field.value = value;
+        field.dispatchEvent(new Event('input'));
+      }
+    });
+  }
+  mark();
+  translate(document);
+}
+
 // ---------------------------------------------------------------- home
 
 function homeView() {
-  const joinForm = h('form', { class: 'panel' },
-    h('label', { for: 'code' }, 'Hai un codice?'),
-    h('div', { class: 'row' },
-      h('input', { id: 'code', name: 'code', class: 'code-input', required: true, maxlength: 6, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'ABC234' }),
-      h('button', { type: 'submit', class: 'btn white' }, 'Entra'),
-    ),
-    h('p', { class: 'muted' }, 'Se hai il link di invito, aprilo direttamente: entri senza password.'),
+  redraw = homeView;
+  const step = (number) => h('li', {},
+    h('b', { 'aria-hidden': 'true' }, String(number)),
+    h('h3', {}, t(`steps.${number}.title`)),
+    h('p', {}, t(`steps.${number}.text`)),
   );
-  submitter(joinForm, 'Cerco…', async (data) => {
-    const code = String(data.get('code')).trim().toUpperCase();
-    if (!/^[A-Z2-9]{6}$/.test(code)) throw new Error('Il codice è di 6 caratteri (lettere e cifre)');
-    await api(`/api/groups/${code}/salt`);
-    location.hash = `#/g/${code}`;
-  });
-  const step = (number, title, text) => h('li', {}, h('b', { 'aria-hidden': 'true' }, number), h('h3', {}, title), h('p', {}, text));
   show(
     h('section', { class: 'hero' },
       h('div', { class: 'hero-text' },
-        h('h1', { class: 'display' }, 'Pesca un nome. ', h('em', {}, 'Il resto è un segreto.')),
-        h('p', { class: 'lead' }, 'Crea un gruppo, condividi il link e ognuno scopre a chi fare il regalo. Glielo consegna Babbo Natale in persona.'),
-        h('a', { class: 'btn', href: '#/crea' }, 'Crea un nuovo gruppo'),
+        h('h1', { class: 'display' }, `${t('home.title')} `, h('em', {}, t('home.titleAccent'))),
+        h('p', { class: 'lead' }, t('home.lead')),
+        h('a', { class: 'btn', href: '#/crea' }, t('home.create')),
+        h('p', { class: 'muted' }, t('home.invited')),
       ),
-      joinForm,
     ),
     h('section', { class: 'steps' },
-      h('h2', {}, 'Come funziona'),
-      h('ol', {},
-        step('1', 'Crea il gruppo', 'Nome, password e partecipanti. L’estrazione avviene subito: nessuno pesca se stesso.'),
-        step('2', 'Condividi il link', 'Chi lo apre entra direttamente. In alternativa bastano il codice di 6 caratteri e la password.'),
-        step('3', 'Scopri il tuo nome', 'Ognuno sceglie il proprio nome e riceve il suo bigliettino. Si vede una volta sola.'),
-      ),
+      h('h2', {}, t('steps.title')),
+      h('ol', {}, step(1), step(2), step(3)),
     ),
   );
 }
@@ -168,35 +189,30 @@ const splitNames = (text) => text.split(/[\n,;]/).map((name) => name.trim().repl
 
 function parseNames(text) {
   const names = splitNames(text);
-  if (names.length < MIN_PARTICIPANTS) throw new Error(`Servono almeno ${MIN_PARTICIPANTS} partecipanti`);
-  if (names.length > MAX_PARTICIPANTS) throw new Error(`Al massimo ${MAX_PARTICIPANTS} partecipanti`);
+  if (names.length < MIN_PARTICIPANTS) throw new Error(t('create.tooFew', { min: MIN_PARTICIPANTS }));
+  if (names.length > MAX_PARTICIPANTS) throw new Error(t('create.tooMany', { max: MAX_PARTICIPANTS }));
   const seen = new Set();
   for (const name of names) {
-    if (byteLength(name) > MAX_TEXT_BYTES) throw new Error(`Nome troppo lungo: «${name}»`);
+    if (byteLength(name) > MAX_TEXT_BYTES) throw new Error(t('create.personTooLong', { name }));
     const key = name.toLocaleLowerCase('it');
-    if (seen.has(key)) throw new Error(`«${name}» compare due volte: rendi i nomi distinguibili`);
+    if (seen.has(key)) throw new Error(t('create.duplicate', { name }));
     seen.add(key);
   }
   return names;
 }
 
 function createView() {
-  const password = h('input', { id: 'password', name: 'password', type: 'password', required: true, minlength: MIN_PASSWORD, autocomplete: 'new-password' });
-  const toggle = h('button', { type: 'button', class: 'btn-link', onclick: () => {
-    const hidden = password.type === 'password';
-    password.type = hidden ? 'text' : 'password';
-    toggle.textContent = hidden ? 'Nascondi' : 'Mostra';
-  } }, 'Mostra');
-  const names = h('textarea', { id: 'names', name: 'names', required: true, placeholder: 'Un nome per riga\nAnna\nLuca\nGiulia' });
+  redraw = createView;
+  const names = h('textarea', { id: 'names', name: 'names', required: true, placeholder: t('create.namesPlaceholder') });
   const counter = h('span', { class: 'chip warn', 'aria-live': 'polite' });
   const previewList = h('ul', { class: 'tags' });
-  const previewEmpty = h('p', { class: 'preview-empty' }, 'I nomi che scrivi compaiono qui, uno per bigliettino.');
+  const previewEmpty = h('p', { class: 'preview-empty' }, t('create.previewEmpty'));
 
   const count = () => {
     const list = splitNames(names.value);
     const missing = MIN_PARTICIPANTS - list.length;
     counter.className = `chip ${missing > 0 || list.length > MAX_PARTICIPANTS ? 'warn' : ''}`;
-    counter.textContent = missing > 0 ? `ne ${missing === 1 ? 'manca' : 'mancano'} ${missing}` : `${list.length} nomi`;
+    counter.textContent = missing > 0 ? t('create.missing', { n: missing }) : t('create.count', { n: list.length });
     previewList.replaceChildren(...list.slice(0, MAX_PARTICIPANTS).map((name) => h('li', { class: 'tag static' }, h('span', {}, name))));
     previewEmpty.hidden = list.length > 0;
   };
@@ -205,110 +221,91 @@ function createView() {
 
   const form = h('form', { class: 'card' },
     h('div', { class: 'field' },
-      h('label', { for: 'name' }, 'Nome del gruppo'),
-      h('input', { id: 'name', name: 'name', required: true, maxlength: 40, placeholder: 'Natale in famiglia' }),
+      h('label', { for: 'name' }, t('create.name')),
+      h('input', { id: 'name', name: 'name', required: true, maxlength: 40, placeholder: t('create.namePlaceholder') }),
     ),
     h('div', { class: 'field' },
-      h('label', { for: 'description' }, 'Descrizione ', h('small', {}, '(facoltativa)')),
-      h('textarea', { id: 'description', name: 'description', class: 'short', maxlength: 500, placeholder: 'Budget massimo 20 €, scambio dei regali alla cena del 24…' }),
-      h('p', { class: 'muted' }, 'I partecipanti la vedono quando scelgono il proprio nome.'),
+      h('label', { for: 'description' }, t('create.description'), h('small', {}, t('create.optional'))),
+      h('textarea', { id: 'description', name: 'description', class: 'short', maxlength: 500, placeholder: t('create.descriptionPlaceholder') }),
+      h('p', { class: 'muted' }, t('create.descriptionHint')),
     ),
     h('div', { class: 'field' },
-      h('label', { for: 'password' }, 'Password del gruppo'),
-      h('div', { class: 'with-toggle' }, password, toggle),
-      h('p', { class: 'muted' }, `Almeno ${MIN_PASSWORD} caratteri. Serve a chi entra con il codice; più è lunga, più le estrazioni sono al sicuro.`),
-    ),
-    h('div', { class: 'field' },
-      h('div', { class: 'field-head' }, h('label', { for: 'names' }, 'Partecipanti'), counter),
+      h('div', { class: 'field-head' }, h('label', { for: 'names' }, t('create.names')), counter),
       names,
-      h('p', { class: 'muted' }, `Un nome per riga, da ${MIN_PARTICIPANTS} a ${MAX_PARTICIPANTS}.`),
+      h('p', { class: 'muted' }, t('create.namesHint', { min: MIN_PARTICIPANTS, max: MAX_PARTICIPANTS })),
     ),
-    h('button', { type: 'submit', class: 'btn block' }, 'Crea gruppo ed estrai'),
+    h('button', { type: 'submit', class: 'btn block' }, t('create.submit')),
   );
-  submitter(form, 'Mescolo i bigliettini…', async (data) => {
+  submitter(form, t('create.busy'), async (data) => {
     const groupName = String(data.get('name')).trim();
-    const password = String(data.get('password'));
-    if (!groupName) throw new Error('Dai un nome al gruppo');
-    if (byteLength(groupName) > MAX_TEXT_BYTES) throw new Error('Nome del gruppo troppo lungo');
-    if (password.length < MIN_PASSWORD) throw new Error(`La password deve avere almeno ${MIN_PASSWORD} caratteri`);
+    if (!groupName) throw new Error(t('create.needName'));
+    if (byteLength(groupName) > MAX_TEXT_BYTES) throw new Error(t('create.nameTooLong'));
     const description = String(data.get('description')).trim();
-    if (byteLength(description) > MAX_DESCRIPTION_BYTES) throw new Error('Descrizione troppo lunga');
-    const names = parseNames(String(data.get('names')));
-    const { master, body } = await buildGroup(groupName, password, names, description);
+    if (byteLength(description) > MAX_DESCRIPTION_BYTES) throw new Error(t('create.descriptionTooLong'));
+    const people = parseNames(String(data.get('names')));
+    const { master, body } = await buildGroup(groupName, people, description);
     const { code } = await api('/api/groups', { method: 'POST', body });
     createdView(groupName, code, master);
   });
   show(
-    h('div', { class: 'page-head' }, backLink(), h('h1', {}, 'Nuovo gruppo')),
+    h('div', { class: 'page-head' }, backLink(), h('h1', {}, t('create.title'))),
     h('div', { class: 'split' },
       form,
-      h('aside', { class: 'panel preview' }, h('h3', {}, 'Chi partecipa'), previewEmpty, previewList),
+      h('aside', { class: 'panel preview' }, h('h3', {}, t('create.preview')), previewEmpty, previewList),
     ),
   );
 }
 
 function createdView(groupName, code, master) {
+  redraw = () => createdView(groupName, code, master);
   const link = inviteLink(code, master);
-  const shareData = { title: `Secret Santa – ${groupName}`, text: `Entra nel Secret Santa «${groupName}» e scopri a chi fare il regalo:`, url: link };
+  const shareData = { title: t('created.shareTitle', { name: groupName }), text: t('created.shareText', { name: groupName }), url: link };
   show(
     h('div', { class: 'page-head' },
-      h('span', { class: 'eyebrow' }, 'Estrazioni fatte'),
-      h('h1', {}, `«${groupName}» è pronto`),
+      h('span', { class: 'eyebrow' }, t('created.eyebrow')),
+      h('h1', {}, t('created.title', { name: groupName })),
     ),
-    h('div', { class: 'split created' },
+    h('div', { class: 'stack created' },
       h('section', { class: 'card' },
-        h('h3', {}, 'Link di invito'),
+        h('h3', {}, t('created.link')),
         h('div', { class: 'share-box' }, link),
         h('div', { class: 'row even' },
-          copyButton('Copia link', link),
-          navigator.share && h('button', { type: 'button', class: 'btn outline', onclick: () => navigator.share(shareData).catch(() => {}) }, 'Condividi…'),
+          copyButton(t('created.copy'), link),
+          navigator.share && h('button', { type: 'button', class: 'btn outline', onclick: () => navigator.share(shareData).catch(() => {}) }, t('created.share')),
         ),
-        h('p', { class: 'muted' }, 'Chi apre il link entra senza password: mandalo solo ai partecipanti.'),
+        h('p', { class: 'muted' }, t('created.hint')),
       ),
-      h('section', { class: 'panel' },
-        h('h3', {}, 'Oppure codice + password'),
-        h('div', { class: 'code-tiles', 'aria-label': `Codice ${code}` }, [...code].map((char) => h('span', {}, char))),
-        copyButton('Copia codice', code, 'ghost'),
-        h('p', { class: 'muted' }, 'Con il codice serve anche la password che hai scelto.'),
-      ),
-      h('p', { class: 'notice wide', role: 'alert' }, 'Salva link o codice adesso: questa pagina non si può riaprire.'),
-      h('a', { class: 'btn white wide', href: `#/g/${code}/${toBase64Url(master)}` }, 'Entra nel gruppo e scegli il tuo nome'),
+      h('p', { class: 'notice', role: 'alert' }, t('created.notice')),
+      h('a', { class: 'btn white', href: `#/g/${code}/${toBase64Url(master)}` }, t('created.enter')),
     ),
   );
 }
 
 // ---------------------------------------------------------------- join
 
+// The invite link is the only way in: the key after the code both proves membership and decrypts the group.
 async function joinView(code, masterText) {
-  show(h('p', { class: 'loading' }, 'Carico il gruppo…'));
+  redraw = () => joinView(code, masterText);
+  show(h('p', { class: 'loading' }, t('join.loading')));
   let salt;
   try {
     ({ salt } = await api(`/api/groups/${code}/salt`));
   } catch (err) {
-    return messageView('Gruppo non trovato', err.status === 404 ? `Nessun gruppo con codice ${code}.` : err.message);
+    return err.status === 404 ? messageView('join.notFoundTitle', 'join.notFound') : messageView('message.error', err.message);
   }
-  if (masterText) {
-    try {
-      const session = { code, salt, ...(await keysFromMaster(fromBase64Url(masterText))) };
-      return await groupView(session);
-    } catch {
-      // Broken or truncated link: fall back to the password.
-    }
+  let session;
+  try {
+    session = { code, salt, ...(await keysFromMaster(fromBase64Url(masterText ?? ''))) };
+  } catch {
+    return messageView('join.badLinkTitle', 'join.badLink');
   }
-  const form = h('form', { class: 'card narrow' },
-    h('div', { class: 'stack tight' }, h('span', { class: 'eyebrow' }, 'Secret Santa'), h('h2', {}, `Gruppo ${code}`)),
-    masterText && h('p', { class: 'error' }, 'Il link di invito non è valido o è incompleto. Entra con la password.'),
-    h('div', { class: 'field' },
-      h('label', { for: 'password' }, 'Password del gruppo'),
-      h('input', { id: 'password', name: 'password', type: 'password', required: true, autocomplete: 'off', autofocus: true }),
-    ),
-    h('button', { type: 'submit', class: 'btn block' }, 'Entra'),
-  );
-  submitter(form, 'Verifico…', async (data) => {
-    const master = await deriveMasterKey(String(data.get('password')), fromBase64Url(salt));
-    await groupView({ code, salt, ...(await keysFromMaster(master)) });
-  });
-  show(form);
+  try {
+    await groupView(session);
+  } catch (err) {
+    // 401: a well-formed key that is not this group's. Anything else that fails to decrypt is a damaged link too.
+    if (err.network || (err.status && err.status !== 401)) return messageView('message.error', err.message);
+    messageView('join.badLinkTitle', 'join.badLink');
+  }
 }
 
 async function loadGroup(session) {
@@ -327,6 +324,7 @@ async function loadGroup(session) {
 
 async function groupView(session) {
   let group = await loadGroup(session);
+  redraw = () => groupView(session).catch(() => {});
   const list = h('ul', { class: 'tags' });
   const errorBox = h('p', { class: 'error', role: 'alert', hidden: true });
   const hint = h('p', { class: 'muted' });
@@ -340,15 +338,13 @@ async function groupView(session) {
     list.replaceChildren(...group.participants.map((p) => h('li', {},
       h('button', { type: 'button', class: 'tag', disabled: p.claimed, onclick: () => choose(p) },
         h('span', {}, p.name),
-        p.claimed && h('span', { class: 'badge' }, 'già scelto'),
+        p.claimed && h('span', { class: 'badge' }, t('group.taken')),
       ),
     )));
-    done.textContent = `${claimed} di ${total} hanno già pescato`;
-    left.textContent = claimed === total ? 'tutti!' : `${total - claimed === 1 ? 'manca' : 'mancano'} in ${total - claimed}`;
+    done.textContent = t('group.done', { claimed, total });
+    left.textContent = claimed === total ? t('group.all') : t('group.left', { n: total - claimed });
     bar.style.width = `${(claimed / total) * 100}%`;
-    hint.textContent = claimed === total
-      ? 'Tutti hanno già scoperto il proprio bigliettino. Buon Natale!'
-      : 'Tocca il tuo nome per scoprire a chi fare il regalo. Ogni nome si può scegliere una volta sola.';
+    hint.textContent = t(claimed === total ? 'group.hintDone' : 'group.hint');
   };
 
   const refresh = async () => {
@@ -362,7 +358,7 @@ async function groupView(session) {
 
   const choose = async (participant) => {
     errorBox.hidden = true;
-    const sure = await confirmDialog(`Sei davvero ${participant.name}?`, 'Dopo la conferma questo nome non potrà più essere scelto, nemmeno da te.');
+    const sure = await confirmDialog(t('confirm.title', { name: participant.name }), t('confirm.text'));
     if (!sure) return;
     try {
       const receiver = await claim(session, participant.index);
@@ -376,12 +372,12 @@ async function groupView(session) {
 
   show(h('div', { class: 'split group' },
     h('div', { class: 'stack sticky' },
-      h('div', { class: 'stack tight' }, h('span', { class: 'eyebrow' }, `Gruppo ${session.code}`), h('h1', {}, group.name)),
+      h('div', { class: 'stack tight' }, h('span', { class: 'eyebrow' }, 'Secret Santa'), h('h1', {}, group.name)),
       group.description && h('p', { class: 'note' }, group.description),
       h('div', { class: 'progress' }, h('div', { class: 'progress-labels' }, done, left), h('div', { class: 'bar' }, bar)),
     ),
     h('section', { class: 'stack' },
-      h('div', { class: 'stack tight' }, h('h2', {}, 'Chi sei?'), hint),
+      h('div', { class: 'stack tight' }, h('h2', {}, t('group.who')), hint),
       list, errorBox,
     ),
   ));
@@ -420,10 +416,11 @@ const SLEIGH_CENTRE = 68; // Santa's seat, from the left edge of .bob
 const SIDEWAYS = matchMedia('(orientation: landscape) and (max-height: 520px) and (pointer: coarse)');
 
 function revealView(groupName, giver, receiver) {
+  redraw = () => revealView(groupName, giver, receiver);
   const scene = template('tpl-scene');
   const slot = (name) => scene.querySelector(`[data-slot=${name}]`);
   slot('group').textContent = groupName;
-  slot('hello').textContent = `Ciao ${giver}!`;
+  slot('hello').textContent = t('reveal.hello', { name: giver });
   slot('receiver').textContent = receiver;
   const length = [...receiver].length;
   if (length > 9) scene.querySelector('.reveal-name').classList.add(length > 22 ? 'xlong' : 'long');
@@ -537,15 +534,17 @@ async function downloadCard(groupName, giver, receiver) {
   ctx.font = `700 44px ${display}`;
   ctx.fillText('Secret Santa', centre, 150);
   ctx.fillStyle = '#ffc94d';
-  fitText(ctx, groupName.toLocaleUpperCase('it'), maxWidth, 30, 700, sans);
-  ctx.fillText(groupName.toLocaleUpperCase('it'), centre, 215);
+  const heading = groupName.toLocaleUpperCase(getLang());
+  fitText(ctx, heading, maxWidth, 30, 700, sans);
+  ctx.fillText(heading, centre, 215);
 
   ctx.fillStyle = '#ffffff';
-  fitText(ctx, `Ciao ${giver}!`, maxWidth, 80, 800, display);
-  ctx.fillText(`Ciao ${giver}!`, centre, 400);
+  const hello = t('reveal.hello', { name: giver });
+  fitText(ctx, hello, maxWidth, 80, 800, display);
+  ctx.fillText(hello, centre, 400);
   ctx.fillStyle = '#dbe1f7';
   ctx.font = `500 42px ${sans}`;
-  ctx.fillText('Devi fare il regalo a', centre, 500);
+  ctx.fillText(t('reveal.giftFor'), centre, 500);
 
   ctx.fillStyle = '#ffc94d';
   fitText(ctx, receiver, maxWidth, 210, 800, display);
@@ -553,34 +552,35 @@ async function downloadCard(groupName, giver, receiver) {
 
   ctx.fillStyle = '#33406b';
   ctx.font = `700 38px ${sans}`;
-  ctx.fillText('Acqua in bocca!', centre, 1200);
+  ctx.fillText(t('card.hush'), centre, 1200);
 
   canvas.toBlob((blob) => {
     const url = URL.createObjectURL(blob);
     const safeName = giver.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'secret-santa';
-    h('a', { href: url, download: `bigliettino-${safeName}.png` }).click();
+    h('a', { href: url, download: `${t('card.file')}-${safeName}.png` }).click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }, 'image/png');
 }
 
 // ---------------------------------------------------------------- router
 
+// `title` and `text` are i18n keys, so the message follows a language change; an unknown key is shown as it is.
 function messageView(title, text) {
-  show(h('section', { class: 'card narrow' }, h('h2', {}, title), h('p', {}, text), h('a', { class: 'btn block', href: '#/' }, 'Torna all’inizio')));
+  redraw = () => messageView(title, text);
+  show(h('section', { class: 'card narrow' }, h('h2', {}, t(title)), h('p', {}, t(text)), h('a', { class: 'btn block', href: '#/' }, t('message.home'))));
 }
 
 function route() {
-  if (!globalThis.crypto?.subtle) {
-    return messageView('Connessione non sicura', 'Questa app funziona solo su HTTPS (o su localhost).');
-  }
+  if (!globalThis.crypto?.subtle) return messageView('error.insecureTitle', 'error.insecure');
   const [, section, code, master] = location.hash.split('/');
   if (section === 'crea') return createView();
   if (section === 'g' && /^[A-Za-z2-9]{6}$/.test(code ?? '')) {
-    return joinView(code.toUpperCase(), master).catch((err) => messageView('Errore', err.message));
+    return joinView(code.toUpperCase(), master).catch((err) => messageView('message.error', err.message));
   }
   return homeView();
 }
 
 decorate();
+languageSwitch();
 window.addEventListener('hashchange', route);
 route();

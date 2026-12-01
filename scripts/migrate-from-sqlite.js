@@ -5,7 +5,7 @@
 //
 // The Postgres tables must already exist (start the app once against that database).
 // Groups whose code is already present are skipped, so the script can be run again safely.
-// Everything copied is ciphertext: invite links and passwords keep working, only the hostname changes.
+// Everything copied is ciphertext: invite links keep working, only the hostname changes.
 import { DatabaseSync } from 'node:sqlite';
 import { connect } from '../db.js';
 
