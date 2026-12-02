@@ -7,7 +7,7 @@
 // Groups whose code is already present are skipped, so the script can be run again safely.
 // Everything copied is ciphertext: invite links keep working, only the hostname changes.
 import { DatabaseSync } from 'node:sqlite';
-import { connect } from '../db.js';
+import { connect } from '../app/db.js';
 
 const [file] = process.argv.slice(2);
 if (!file || !process.env.DATABASE_URL) {

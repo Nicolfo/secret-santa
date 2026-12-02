@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
-import { cloudTasksCleanup } from '../cloudtasks.js';
-import { createApp } from '../server.js';
+import { cloudTasksCleanup } from '../app/cloudtasks.js';
+import { createApp } from '../app/server.js';
 import {
   buildGroup, drawAssignments, keysFromMaster, open, randomBytes, toBase64Url,
-} from '../public/crypto.js';
+} from '../app/public/crypto.js';
 
 let server;
 let base;

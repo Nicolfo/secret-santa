@@ -34,11 +34,11 @@ stores unreadable data, so not even whoever runs the database can tell who gives
 4. A name that has been picked can no longer be selected by anyone.
 
 The interface is in Italian and English: it starts in Italian when the browser is in Italian, in English for
-any other language, and the IT / EN switch at the top changes it ([`public/i18n.js`](public/i18n.js)).
+any other language, and the IT / EN switch at the top changes it ([`app/public/i18n.js`](app/public/i18n.js)).
 
 ## Security
 
-All the cryptography runs in the browser ([`public/crypto.js`](public/crypto.js)):
+All the cryptography runs in the browser ([`app/public/crypto.js`](app/public/crypto.js)):
 
 ```
 master key: 32 random bytes, generated when the group is created
@@ -93,5 +93,5 @@ sets it up, and its header lists the settings. Every push runs the tests; publis
 
 [MIT](LICENSE)
 
-The fonts in [`public/fonts`](public/fonts) (Bricolage Grotesque and DM Sans) are distributed under the
+The fonts in [`app/public/fonts`](app/public/fonts) (Bricolage Grotesque and DM Sans) are distributed under the
 SIL Open Font License 1.1: the texts are in the same folder.

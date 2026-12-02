@@ -10,8 +10,7 @@ FROM node:24-alpine AS test
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY server.js db.js cloudtasks.js ./
-COPY public ./public
+COPY app ./app
 COPY test ./test
 RUN node --test
 
@@ -20,9 +19,9 @@ FROM node:24-alpine
 ENV NODE_ENV=production PORT=8080
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
-COPY --from=test /app/package.json /app/server.js /app/db.js /app/cloudtasks.js ./
-COPY --from=test /app/public ./public
+COPY --from=test /app/package.json ./
+COPY --from=test /app/app ./app
 COPY scripts ./scripts
 USER node
 EXPOSE 8080
-CMD ["node", "server.js"]
+CMD ["node", "app/server.js"]

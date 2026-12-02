@@ -34,11 +34,11 @@ conserva solo dati illeggibili, quindi nemmeno chi amministra il database può s
 4. Un nome già scelto non è più selezionabile da nessuno.
 
 L'interfaccia è in italiano e in inglese: parte in italiano se il browser è in italiano, in inglese per ogni
-altra lingua, e si cambia con il selettore IT / EN in alto ([`public/i18n.js`](public/i18n.js)).
+altra lingua, e si cambia con il selettore IT / EN in alto ([`app/public/i18n.js`](app/public/i18n.js)).
 
 ## Sicurezza
 
-Tutta la crittografia gira nel browser ([`public/crypto.js`](public/crypto.js)):
+Tutta la crittografia gira nel browser ([`app/public/crypto.js`](app/public/crypto.js)):
 
 ```
 chiave master: 32 byte casuali, generati alla creazione del gruppo
@@ -92,5 +92,5 @@ GitHub `vX.Y.Z` (uguale alla versione in `package.json`) la mette online ([`.git
 
 [MIT](LICENSE)
 
-I font in [`public/fonts`](public/fonts) (Bricolage Grotesque e DM Sans) sono distribuiti con licenza
+I font in [`app/public/fonts`](app/public/fonts) (Bricolage Grotesque e DM Sans) sono distribuiti con licenza
 SIL Open Font License 1.1: i testi sono nella stessa cartella.
