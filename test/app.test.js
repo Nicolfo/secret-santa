@@ -108,6 +108,15 @@ test('a wrong key is rejected and locked out after too many attempts', async () 
   assert.equal((await call(`/api/groups/${code}`, { auth: wrong })).status, 429);
   // The lockout never shuts out who has the real link.
   assert.equal((await call(`/api/groups/${code}`, { auth: body.auth })).status, 200);
+
+  // The count lives in the database: another instance (or a restarted one) keeps the lockout.
+  const db = { query: async (t, p) => { const r = await postgres.query(t, p); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length }; } };
+  const other = await createApp({ db });
+  await new Promise((resolve) => other.listen(0, resolve));
+  const response = await fetch(`http://localhost:${other.address().port}/api/groups/${code}`, { headers: { Authorization: `Bearer ${wrong}` } });
+  await response.arrayBuffer();
+  assert.equal(response.status, 429);
+  other.close();
 });
 
 test('invalid requests are refused', async () => {

@@ -20,8 +20,8 @@ const MAX_BODY = 256 * 1024;
 // or for this long if the confirmation never arrives. Then it is erased for good.
 const CLAIM_GRACE = '10 minutes'; // Postgres interval
 const MAX_AUTH_FAILURES = 20;
-const AUTH_FAILURE_WINDOW_MS = 10 * 60 * 1000;
-const CREATE_WINDOW_MS = 60 * 60 * 1000;
+const AUTH_FAILURE_WINDOW_SECONDS = 10 * 60;
+const CREATE_WINDOW_SECONDS = 60 * 60;
 
 // base64url, exact sizes: blob = 12 (iv) + 64 (padded text) + 16 (tag) bytes.
 const BLOB = /^[A-Za-z0-9_-]{123}$/;
@@ -87,6 +87,13 @@ const SCHEMA = [
      claimed_at TIMESTAMPTZ,
      PRIMARY KEY (group_code, idx)
    )`,
+  // Counters for the rate limits. They live in the database, not in the process, so every instance
+  // shares them and a restart (or scaling to zero) does not reset them.
+  `CREATE TABLE IF NOT EXISTS rate_limits (
+     key      TEXT PRIMARY KEY,
+     count    INTEGER NOT NULL,
+     reset_at TIMESTAMPTZ NOT NULL
+   )`,
 ];
 
 // `db` is anything with `query(text, params) -> { rows, rowCount }` (see db.js).
@@ -116,8 +123,19 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
       'application/xml; charset=utf-8',
     );
   }
-  const authFailures = new Map(); // group code -> { count, resetAt }
-  const creations = new Map(); // client address -> { count, resetAt }
+  // Counts one more event for `key` and returns the count inside the current window.
+  // One statement, so concurrent requests on different instances cannot both slip under the limit.
+  async function bump(key, windowSeconds) {
+    const { rows } = await db.query(
+      `INSERT INTO rate_limits (key, count, reset_at) VALUES ($1, 1, now() + make_interval(secs => $2))
+       ON CONFLICT (key) DO UPDATE SET
+         count    = CASE WHEN rate_limits.reset_at < now() THEN 1 ELSE rate_limits.count + 1 END,
+         reset_at = CASE WHEN rate_limits.reset_at < now() THEN EXCLUDED.reset_at ELSE rate_limits.reset_at END
+       RETURNING count`,
+      [key, windowSeconds],
+    );
+    return rows[0].count;
+  }
 
   async function cleanup() {
     await db.query(
@@ -125,9 +143,7 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
       [CLAIM_GRACE],
     );
     if (groupTtlDays > 0) await db.query(`DELETE FROM groups WHERE created_at < now() - make_interval(days => $1)`, [groupTtlDays]);
-    const now = Date.now();
-    for (const [code, entry] of authFailures) if (entry.resetAt < now) authFailures.delete(code);
-    for (const [address, entry] of creations) if (entry.resetAt < now) creations.delete(address);
+    await db.query('DELETE FROM rate_limits WHERE reset_at < now()');
   }
   await cleanup();
   const timer = setInterval(() => cleanup().catch((err) => console.error('cleanup failed:', err.message)), 60_000);
@@ -142,16 +158,13 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
   // Creating a group needs no account, so the only brake on filling the database is a limit per address.
   // Behind a reverse proxy the client is the last hop the proxy recorded; the header is trusted as it is,
   // so the app must not be reachable directly when the limit matters.
-  function limitCreation(req) {
+  // Only a hash of the address is stored.
+  async function limitCreation(req) {
     if (createLimit <= 0) return;
     const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim();
     const address = forwarded || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-    let entry = creations.get(address);
-    if (!entry || entry.resetAt < now) entry = { count: 0, resetAt: now + CREATE_WINDOW_MS };
-    if (entry.count >= createLimit) throw new HttpError(429, 'Troppi gruppi creati, riprova più tardi');
-    entry.count++;
-    creations.set(address, entry);
+    const count = await bump(`create:${sha256(address).toString('base64url')}`, CREATE_WINDOW_SECONDS);
+    if (count > createLimit) throw new HttpError(429, 'Troppi gruppi creati, riprova più tardi');
   }
 
   async function createGroup(body) {
@@ -192,14 +205,11 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
   // the database only holds the hash of that token.
   // The right token always gets in: the lockout only slows down guessing, so a stranger who knows
   // a group code cannot shut its members out by sending wrong tokens.
-  function authorize(req, group) {
+  async function authorize(req, group) {
     const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
     if (token && sameHash(sha256(token), Buffer.from(group.auth_hash))) return;
-    const now = Date.now();
-    let entry = authFailures.get(group.code);
-    if (entry && entry.resetAt < now) entry = undefined;
-    if (entry && entry.count >= MAX_AUTH_FAILURES) throw new HttpError(429, 'Troppi tentativi, riprova tra qualche minuto');
-    authFailures.set(group.code, { count: (entry?.count ?? 0) + 1, resetAt: entry?.resetAt ?? now + AUTH_FAILURE_WINDOW_MS });
+    const failures = await bump(`auth:${group.code}`, AUTH_FAILURE_WINDOW_SECONDS);
+    if (failures > MAX_AUTH_FAILURES) throw new HttpError(429, 'Troppi tentativi, riprova tra qualche minuto');
     throw new HttpError(401, 'Link di invito non valido');
   }
 
@@ -270,7 +280,7 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
 
   async function api(req, pathname) {
     if (pathname === '/api/groups' && req.method === 'POST') {
-      limitCreation(req);
+      await limitCreation(req);
       return createGroup(await readJson(req));
     }
     const match = /^\/api\/groups\/([A-Z2-9]{6})(\/salt|\/claim|\/ack)?$/.exec(pathname);
@@ -278,7 +288,7 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
     const [, code, action] = match;
     const group = await findGroup(code);
     if (action === '/salt' && req.method === 'GET') return { salt: group.salt };
-    authorize(req, group);
+    await authorize(req, group);
     if (!action && req.method === 'GET') return groupView(group);
     if (action === '/claim' && req.method === 'POST') return claim(group, await readJson(req));
     if (action === '/ack' && req.method === 'POST') return ack(group, await readJson(req));
