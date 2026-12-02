@@ -4,7 +4,7 @@
 
 app:
   imageName: registry.nicolfo.it/library/secret-santa
-  imageTag: "2.0.0"
+  imageTag: "1.0.0"
   # More replicas work, but the limit on wrong-password attempts is counted per pod.
   replicas: 1
   port: 8080

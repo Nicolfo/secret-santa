@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// One-off: copies the groups of a version 1 database (SQLite file) into Postgres.
+// One-off: copies the groups of the earlier SQLite-based version (a .db file) into Postgres.
 //
 //   DATABASE_URL=postgresql://... node scripts/migrate-from-sqlite.js path/to/secret-santa.db
 //
