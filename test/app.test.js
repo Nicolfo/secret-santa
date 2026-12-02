@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { cloudTasksCleanup } from '../cloudtasks.js';
 import { createApp } from '../server.js';
 import {
   buildGroup, drawAssignments, keysFromMaster, open, randomBytes, toBase64Url,
@@ -211,4 +212,66 @@ test('creating groups is limited per client address', async () => {
   assert.equal((await fetch(origin + '/sitemap.xml')).status, 404);
   assert.ok(!(await (await fetch(origin + '/')).text()).includes('%PUBLIC_URL%'));
   limited.close();
+});
+
+test('an external scheduler can run the cleanup with its token, and every claim schedules one', async () => {
+  const db = { query: async (t, p) => { const r = await postgres.query(t, p); return { rows: r.rows, rowCount: r.affectedRows || r.rows.length }; } };
+  let scheduled = 0;
+  const app = await createApp({ db, cleanupToken: 'segreto', scheduleCleanup: async () => { scheduled++; } });
+  await new Promise((resolve) => app.listen(0, resolve));
+  const origin = `http://localhost:${app.address().port}`;
+  const cleanup = async (token, method = 'POST') => {
+    const response = await fetch(`${origin}/internal/cleanup`, { method, headers: token ? { 'X-Cleanup-Token': token } : {} });
+    await response.arrayBuffer();
+    return response.status;
+  };
+
+  const { body } = await buildGroup('Pulizia', ['A', 'B', 'C']);
+  const { code } = await (await fetch(`${origin}/api/groups`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const claimed = await fetch(`${origin}/api/groups/${code}/claim`, {
+    method: 'POST', headers: { Authorization: `Bearer ${body.auth}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ index: 0, token: newToken() }),
+  });
+  assert.equal(claimed.status, 200);
+  await claimed.arrayBuffer();
+  assert.equal(scheduled, 1);
+
+  await postgres.query(`UPDATE participants SET claimed_at = now() - interval '11 minutes' WHERE group_code = $1 AND idx = 0`, [code]);
+  assert.deepEqual([await cleanup(''), await cleanup('sbagliato'), await cleanup('segreto', 'GET')], [403, 403, 403]);
+  const { rows: [before] } = await postgres.query('SELECT assignment FROM participants WHERE group_code = $1 AND idx = 0', [code]);
+  assert.ok(before.assignment);
+  assert.equal(await cleanup('segreto'), 200);
+  const { rows: [after] } = await postgres.query('SELECT assignment FROM participants WHERE group_code = $1 AND idx = 0', [code]);
+  assert.equal(after.assignment, null);
+  app.close();
+
+  // Without a token the endpoint does not exist.
+  assert.equal((await fetch(`${base}/internal/cleanup`, { method: 'POST' })).status, 404);
+});
+
+test('Cloud Tasks gets one task per minute, after the grace period, carrying the cleanup token', async () => {
+  const calls = [];
+  const fetch = async (url, options = {}) => {
+    calls.push({ url, options });
+    if (url.startsWith('http://metadata')) return new Response(JSON.stringify({ access_token: 'ya29.x', expires_in: 3600 }));
+    return new Response('{}', { status: calls.filter((c) => c.url.includes('cloudtasks')).length === 1 ? 200 : 409 });
+  };
+  const queue = 'projects/p/locations/europe-west1/queues/cleanup';
+  const schedule = cloudTasksCleanup({ queue, url: 'https://santa.example/internal/cleanup', token: 'segreto', delaySeconds: 600, fetch });
+  const start = Date.now();
+  await schedule();
+  await schedule(); // same minute: Cloud Tasks answers 409, which is fine
+
+  assert.equal(calls.filter((c) => c.url.startsWith('http://metadata')).length, 1); // the access token is reused
+  const tasks = calls.filter((c) => c.url === `https://cloudtasks.googleapis.com/v2/${queue}/tasks`);
+  assert.equal(tasks.length, 2);
+  assert.equal(tasks[0].options.headers.Authorization, 'Bearer ya29.x');
+  const { task } = JSON.parse(tasks[0].options.body);
+  assert.equal(task.httpRequest.url, 'https://santa.example/internal/cleanup');
+  assert.equal(task.httpRequest.headers['X-Cleanup-Token'], 'segreto');
+  const at = Date.parse(task.scheduleTime);
+  assert.ok(at >= start + 630_000 && at <= start + 700_000);
+  assert.equal(task.name, `${queue}/tasks/cleanup-${at}`);
+
+  const failing = cloudTasksCleanup({ queue, url: 'u', token: 't', delaySeconds: 600, fetch: async (url) => new Response(url.startsWith('http://metadata') ? '{"access_token":"a","expires_in":3600}' : 'denied', { status: url.startsWith('http://metadata') ? 200 : 403 }) });
+  await assert.rejects(failing(), /HTTP 403/);
 });

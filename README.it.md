@@ -56,9 +56,9 @@ né provare per tentativi.
 - Il link di invito porta la chiave master dopo il `#`, la parte dell'URL che il browser non invia al server.
 - Quando un partecipante legge la propria estrazione, il server la cancella (al più tardi dopo 10 minuti).
   Quando tutti hanno letto, le tabelle non contengono più alcuna estrazione.
-- I gruppi vengono eliminati dopo 120 giorni (`GROUP_TTL_DAYS`).
+- I gruppi vengono eliminati dopo 120 giorni.
 - Creare un gruppo non richiede un account: l'unico freno a chi volesse riempire il database è un limite di
-  30 gruppi all'ora per indirizzo (`CREATE_LIMIT_PER_HOUR`).
+  30 gruppi all'ora per indirizzo.
 - Dopo 20 token sbagliati in 10 minuti un gruppo rifiuta altri tentativi, ma chi ha il link giusto entra
   sempre: un estraneo che conosce il codice di un gruppo non può chiuderne fuori i partecipanti.
 
@@ -80,86 +80,12 @@ Non esiste recupero: senza link di invito il gruppo non si può più aprire e le
   Postgres non sovrascrive subito ciò che cancella: il testo cifrato resta nei file di dati finché non passa
   il `VACUUM` e nel WAL finché non viene riciclato. Per leggerlo serve comunque la chiave del gruppo.
 
-## Sviluppo
+## Avvio
 
-Servono Node.js 24 o superiore e un database Postgres.
-
-```sh
-npm install
-docker run -d --name secret-santa-db -p 5432:5432 -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=secret_santa postgres:17-alpine
-DATABASE_URL=postgresql://postgres:dev@localhost:5432/secret_santa npm start   # http://localhost:8080
-npm test
-```
-
-I test non hanno bisogno di un database: usano un Postgres in-process ([PGlite](https://pglite.dev)).
-Le tabelle vengono create all'avvio.
-
-| Variabile        | Default       | Significato                                            |
-|------------------|---------------|--------------------------------------------------------|
-| `DATABASE_URL`   | obbligatoria  | Stringa di connessione Postgres                        |
-| `PORT`           | `8080`        | Porta HTTP                                             |
-| `GROUP_TTL_DAYS` | `120`         | Giorni dopo cui un gruppo viene eliminato (`0` = mai)  |
-| `PUBLIC_URL`     | vuota         | Indirizzo pubblico, es. `https://secret-santa.cloud`: serve a sitemap e anteprime dei link |
-| `CREATE_LIMIT_PER_HOUR` | `30`   | Gruppi che un indirizzo può creare in un'ora (`0` = nessun limite) |
-
-Fuori da `localhost` l'app funziona solo su HTTPS: i browser non espongono le API di cifratura su HTTP.
-
-Il limite sui gruppi legge l'indirizzo del client dall'ultimo valore di `X-Forwarded-For`, quello scritto dal
-reverse proxy. L'app non deve essere raggiungibile direttamente, altrimenti l'header si può falsificare.
-
-### Motori di ricerca
-
-La pagina si può indicizzare. Il server risponde a `/robots.txt` (esclude `/api/`) e, se `PUBLIC_URL` è
-impostata, a `/sitemap.xml` con le due lingue: `/?lang=it` e `/?lang=en`. Con `PUBLIC_URL` la pagina dichiara
-anche le alternative `hreflang` e l'immagine di anteprima (`public/og.png`) per chi condivide il link.
-
-I gruppi non finiscono nei motori di ricerca: codice e chiave stanno dopo il `#`, che i crawler non leggono, e
-`/api/` è escluso.
-
-## Deploy
-
-Docker:
-
-```sh
-docker build -t secret-santa .
-docker run -p 8080:8080 -e DATABASE_URL=postgresql://... secret-santa
-```
-
-Kubernetes, con il chart in [`helm/`](helm). Il cluster deve già avere:
-
-- l'operatore [CloudNativePG](https://cloudnative-pg.io): il chart crea un cluster Postgres dedicato;
-- [cert-manager](https://cert-manager.io) con un `ClusterIssuer` HTTP-01: l'Ingress lo richiama con
-  l'annotation `cert-manager.io/cluster-issuer`, e l'hostname deve già puntare al cluster.
-
-```sh
-helm dependency update ./helm
-helm upgrade --install secret-santa ./helm -n secret-santa --create-namespace \
-  --set app.imageName=<registry>/secret-santa \
-  --set app.imageTag=<tag> \
-  --set ingress.externalName=<hostname> \
-  --set ingress.ingressClassName=<classe> \
-  --set 'ingress.annotations.cert-manager\.io/cluster-issuer=<issuer>'
-```
-
-Il chart crea Deployment, Service, Ingress con TLS e il cluster Postgres, e imposta `PUBLIC_URL` a
-`https://<hostname>`. I dati sopravvivono al riavvio dei
-pod, ma il chart non configura backup: con uno storage locale al nodo (come `local-path`, il default) la
-perdita del disco li cancella.
-
-[`deploy/deploy.sh`](deploy/deploy.sh) esegue build, push e `helm upgrade --install` in un solo comando;
-registry, contesto e namespace si impostano con variabili d'ambiente (vedi l'intestazione dello script).
-
-### Migrazione dalla versione 1
-
-La versione 1 salvava i dati in un file SQLite. Per portare i gruppi esistenti su Postgres:
-
-```sh
-DATABASE_URL=postgresql://... node scripts/migrate-from-sqlite.js secret-santa.db
-```
-
-Lo script copia solo testo cifrato e salta i gruppi già presenti. Le chiavi restano valide; nei link di
-invito già condivisi va sostituito l'hostname, se è cambiato. I gruppi creati con una password si aprono
-solo dal link di invito: l'accesso con codice e password non esiste più.
+Node.js 24 e Postgres: `DATABASE_URL=postgresql://... npm start`, test con `npm test` (senza database).
+Fuori da `localhost` va servita in HTTPS, altrimenti i browser non espongono le API di cifratura.
+Il sito pubblico gira su Google Cloud Run con un database Neon: [`deploy/cloudrun.sh`](deploy/cloudrun.sh)
+lo pubblica, e la sua intestazione elenca le impostazioni.
 
 ## Licenza
 

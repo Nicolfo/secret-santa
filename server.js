@@ -9,6 +9,7 @@ import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cloudTasksCleanup } from './cloudtasks.js';
 import { connect } from './db.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +19,8 @@ const MAX_PARTICIPANTS = 100;
 const MAX_BODY = 256 * 1024;
 // After a name is claimed the encrypted draw stays only until the browser confirms it was shown,
 // or for this long if the confirmation never arrives. Then it is erased for good.
-const CLAIM_GRACE = '10 minutes'; // Postgres interval
+const CLAIM_GRACE_SECONDS = 10 * 60;
+const CLAIM_GRACE = `${CLAIM_GRACE_SECONDS} seconds`; // Postgres interval
 const MAX_AUTH_FAILURES = 20;
 const AUTH_FAILURE_WINDOW_SECONDS = 10 * 60;
 const CREATE_WINDOW_SECONDS = 60 * 60;
@@ -97,7 +99,10 @@ const SCHEMA = [
 ];
 
 // `db` is anything with `query(text, params) -> { rows, rowCount }` (see db.js).
-export async function createApp({ db, groupTtlDays = 120, publicUrl = '', createLimit = 30 }) {
+// `cleanupToken` enables POST /internal/cleanup (header X-Cleanup-Token), for an external scheduler.
+// `scheduleCleanup`, if given, is awaited after every claim: it must make sure the cleanup runs once the
+// grace period is over (see cloudtasks.js).
+export async function createApp({ db, groupTtlDays = 120, publicUrl = '', createLimit = 30, cleanupToken = '', scheduleCleanup = null }) {
   for (const statement of SCHEMA) await db.query(statement);
   const files = Object.fromEntries(
     Object.entries(STATIC).map(([url, [file, type, cache = 'no-cache']]) => [url, { body: readFileSync(path.join(ROOT, 'public', file)), type, cache }]),
@@ -241,7 +246,12 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
        WHERE group_code = $2 AND idx = $3 AND claimed_at IS NULL RETURNING assignment`,
       [hash, group.code, index],
     );
-    if (first.rows[0]) return { assignment: first.rows[0].assignment };
+    if (first.rows[0]) {
+      // Awaited: on Cloud Run the CPU is paused as soon as the answer is sent. A failure only delays the
+      // erasure until the next cleanup, so it does not fail the claim.
+      if (scheduleCleanup) await scheduleCleanup().catch((err) => console.error('cleanup not scheduled:', err.message));
+      return { assignment: first.rows[0].assignment };
+    }
     const retry = await db.query(
       `SELECT assignment, (claim_hash = $1 AND claimed_at > now() - $4::interval) AS readable
        FROM participants WHERE group_code = $2 AND idx = $3`,
@@ -306,6 +316,13 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
       res.writeHead(ready ? 200 : 503, { 'Content-Type': 'text/plain' }).end(ready ? 'ok' : 'database non raggiungibile');
       return;
     }
+    if (pathname === '/internal/cleanup' && cleanupToken) {
+      const given = Buffer.from(String(req.headers['x-cleanup-token'] ?? ''));
+      const allowed = req.method === 'POST' && sameHash(sha256(given), sha256(cleanupToken));
+      const ok = allowed && (await cleanup().then(() => true, (err) => (console.error('cleanup failed:', err.message), false)));
+      res.writeHead(allowed ? (ok ? 200 : 500) : 403, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end(ok ? 'ok' : 'no');
+      return;
+    }
     if (pathname.startsWith('/api/')) {
       let status = 200;
       let payload;
@@ -351,11 +368,27 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const port = Number(process.env.PORT ?? 8080);
+  const publicUrl = process.env.PUBLIC_URL ?? '';
+  const cleanupToken = process.env.CLEANUP_TOKEN ?? '';
+  const queue = process.env.CLOUD_TASKS_QUEUE ?? '';
+  if (queue && (!publicUrl || !cleanupToken)) {
+    console.error('CLOUD_TASKS_QUEUE needs PUBLIC_URL and CLEANUP_TOKEN as well');
+    process.exit(1);
+  }
   const db = connect(process.env.DATABASE_URL);
   const server = await start(db, {
     groupTtlDays: Number(process.env.GROUP_TTL_DAYS ?? 120),
-    publicUrl: process.env.PUBLIC_URL ?? '',
+    publicUrl,
     createLimit: Number(process.env.CREATE_LIMIT_PER_HOUR ?? 30),
+    cleanupToken,
+    scheduleCleanup: queue
+      ? cloudTasksCleanup({
+        queue,
+        url: process.env.CLEANUP_URL || `${publicUrl.replace(/\/+$/, '')}/internal/cleanup`,
+        token: cleanupToken,
+        delaySeconds: CLAIM_GRACE_SECONDS,
+      })
+      : null,
   });
   server.listen(port, () => console.log(`secret-santa in ascolto sulla porta ${port}`));
   for (const signal of ['SIGTERM', 'SIGINT']) {
