@@ -1,0 +1,73 @@
+name: Release
+
+# Publishing a GitHub release vX.Y.Z builds the image (the Dockerfile runs the tests), pushes it to
+# Artifact Registry as X.Y.Z and rolls it out on Cloud Run.
+#
+# No key is stored on GitHub: the job proves who it is to Google with GitHub's OIDC token (Workload
+# Identity Federation). Google accepts it only from this repository (by numeric id), from a ref
+# refs/tags/v*, in the "production" environment, which GitHub in turn allows only for v* tags.
+# The account it gets can push images to one repository and update one Cloud Run service, nothing else.
+# Environment variables, secrets and scaling of the service stay as deploy/cloudrun.sh set them.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  PROJECT: nicolfo-cloud
+  REGION: europe-west1
+  SERVICE: secret-santa
+  IMAGE: europe-west1-docker.pkg.dev/nicolfo-cloud/secret-santa/secret-santa
+
+jobs:
+  deploy:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://secret-santa.cloud
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version from the tag
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "::error::tag '$TAG' is not vX.Y.Z"; exit 1; }
+          version="${BASH_REMATCH[1]}"
+          declared="$(jq -r .version package.json)"
+          [[ "$declared" == "$version" ]] || { echo "::error::package.json says $declared, the tag says $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: projects/1034098880173/locations/global/workloadIdentityPools/github/providers/secret-santa
+          service_account: github-deployer@nicolfo-cloud.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Build and push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build -t "$IMAGE:$VERSION" .
+          docker push "$IMAGE:$VERSION"
+
+      - name: Deploy
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gcloud run deploy "$SERVICE" --project "$PROJECT" --region "$REGION" --image "$IMAGE:$VERSION" --quiet
+
+      - name: Check the site
+        run: curl -fsS -o /dev/null https://secret-santa.cloud/robots.txt

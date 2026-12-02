@@ -85,7 +85,8 @@ Non esiste recupero: senza link di invito il gruppo non si può più aprire e le
 Node.js 24 e Postgres: `DATABASE_URL=postgresql://... npm start`, test con `npm test` (senza database).
 Fuori da `localhost` va servita in HTTPS, altrimenti i browser non espongono le API di cifratura.
 Il sito pubblico gira su Google Cloud Run con un database Neon: [`deploy/cloudrun.sh`](deploy/cloudrun.sh)
-lo pubblica, e la sua intestazione elenca le impostazioni.
+lo configura, e la sua intestazione elenca le impostazioni. Ogni push esegue i test; pubblicare una release
+GitHub `vX.Y.Z` (uguale alla versione in `package.json`) la mette online ([`.github/workflows`](.github/workflows)).
 
 ## Licenza
 
