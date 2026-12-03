@@ -337,6 +337,17 @@ async function loadGroup(session) {
 
 async function groupView(session) {
   let group = await loadGroup(session);
+  // A claim this browser sent before a reload, whose answer never arrived: ask again with the same token.
+  let resumeError = null;
+  for (const p of group.participants) {
+    if (!p.claimed || !pendingToken(session.code, p.index)) continue;
+    try {
+      return revealView(group.name, p.name, await claim(session, p.index));
+    } catch (err) {
+      // 409: too late, or the name went to someone else. The list below already shows it as taken.
+      if (err.status !== 409) resumeError = err.message;
+    }
+  }
   redraw = () => groupView(session).catch(() => {});
   const list = h('ul', { class: 'tags' });
   const errorBox = h('p', { class: 'error', role: 'alert', hidden: true });
@@ -349,7 +360,8 @@ async function groupView(session) {
     const total = group.participants.length;
     const claimed = group.participants.filter((p) => p.claimed).length;
     list.replaceChildren(...group.participants.map((p) => h('li', {},
-      h('button', { type: 'button', class: 'tag', disabled: p.claimed, onclick: () => choose(p) },
+      // A name this browser claimed without reading the answer stays clickable: the click asks again.
+      h('button', { type: 'button', class: 'tag', disabled: p.claimed && !pendingToken(session.code, p.index), onclick: () => choose(p) },
         h('span', {}, p.name),
         p.claimed && h('span', { class: 'badge' }, t('group.taken')),
       ),
@@ -395,13 +407,50 @@ async function groupView(session) {
     ),
   ));
   render();
+  if (resumeError) {
+    errorBox.textContent = resumeError;
+    errorBox.hidden = false;
+  }
   refreshTimer = setInterval(refresh, 8000);
+}
+
+// Tokens of claims whose answer has not been read yet, kept across reloads.
+// localStorage can throw (private windows, blocked site data): then a claim is just not resumable.
+const CLAIM_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+const pendingKey = (code, index) => `claim:${code}:${index}`;
+
+function pendingToken(code, index) {
+  try {
+    const token = localStorage.getItem(pendingKey(code, index));
+    return CLAIM_TOKEN.test(token ?? '') ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingToken(code, index, token) {
+  try {
+    localStorage.setItem(pendingKey(code, index), token);
+  } catch {
+    // Not saved: the claim still works, it only cannot be resumed after a reload.
+  }
+}
+
+function forgetPendingToken(code, index) {
+  try {
+    localStorage.removeItem(pendingKey(code, index));
+  } catch {
+    // Nothing to remove.
+  }
 }
 
 // Claims a name and returns the decrypted receiver. The one-time token lets this same browser
 // repeat the request if the answer gets lost on a bad connection, without reopening the name to others.
+// The token is saved before the request leaves, so a reload or a closed tab does not lose it: the
+// server keeps answering the same token until the grace period ends. Alone it decrypts nothing.
 async function claim(session, index) {
-  const token = toBase64Url(randomBytes(32));
+  const token = pendingToken(session.code, index) ?? toBase64Url(randomBytes(32));
+  savePendingToken(session.code, index, token);
   const body = { index, token };
   const path = `/api/groups/${session.code}`;
   let assignment;
@@ -410,11 +459,16 @@ async function claim(session, index) {
       ({ assignment } = await api(`${path}/claim`, { method: 'POST', auth: session.auth, body }));
       break;
     } catch (err) {
-      if (!err.network || attempt === 4) throw err;
+      // A 5xx may arrive after the server stored the claim: the same token is safe to send again.
+      const retryable = err.network || err.status >= 500;
+      // A final answer (taken by someone else, or grace period over): the token is of no use any more.
+      if (!retryable) forgetPendingToken(session.code, index);
+      if (!retryable || attempt === 4) throw err;
       await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
     }
   }
   const receiver = await open(session.key, assignment, `${session.salt}|draw|${index}`);
+  forgetPendingToken(session.code, index);
   // Decrypted and about to be shown: ask the server to erase its copy now.
   // If this call fails, the server erases it by itself a few minutes later.
   api(`${path}/ack`, { method: 'POST', auth: session.auth, body }).catch(() => {});
