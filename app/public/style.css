@@ -156,6 +156,8 @@ body {
 }
 
 main { position: relative; flex: 1; padding-top: 20px; padding-bottom: 56px; }
+/* Set by boot.js while the address asks for a page app.js has not drawn yet. */
+.away main { display: none; }
 main > * { animation: appear 0.45s ease-out both; }
 main > :nth-child(2) { animation-delay: 0.08s; }
 main > :nth-child(3) { animation-delay: 0.16s; }

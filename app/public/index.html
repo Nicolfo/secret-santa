@@ -1,26 +1,30 @@
 <!doctype html>
-<html lang="it">
+<html lang="%LANG%">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f1a3d">
-  <!-- English for crawlers and link previews; i18n.js switches title and description to the page language. -->
-  <title>Secret Santa – free online gift exchange generator</title>
-  <meta name="description" content="Organise a Secret Santa in a minute: add the names, share one link and everyone finds out who their gift goes to. Free, no sign-up, draws encrypted in your browser.">
+  <!-- The server writes this page once per language (see writePage in server.js): it fills the placeholders
+       between percent signs and the text of every data-i18n element. Crawlers and link previews read it as it
+       is; i18n.js takes over in the browser. -->
+  <title>%meta.title%</title>
+  <meta name="description" content="%meta.description%">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Secret Santa">
-  <meta property="og:title" content="Secret Santa – draw a name, the rest is a secret">
-  <meta property="og:description" content="Add the names, share one link and everyone finds out who their gift goes to. Free, no sign-up, encrypted in your browser.">
-  <meta property="og:url" content="%PUBLIC_URL%/">
+  <meta property="og:title" content="%meta.ogTitle%">
+  <meta property="og:description" content="%meta.ogDescription%">
+  <meta property="og:url" content="%PUBLIC_URL%%PAGE%">
   <meta property="og:image" content="%PUBLIC_URL%/og.png">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="alternate" hreflang="it" href="%PUBLIC_URL%/?lang=it">
-  <link rel="alternate" hreflang="en" href="%PUBLIC_URL%/?lang=en">
+  <link rel="canonical" href="%PUBLIC_URL%%PAGE%">
+  <link rel="alternate" hreflang="it" href="%PUBLIC_URL%/it/">
+  <link rel="alternate" hreflang="en" href="%PUBLIC_URL%/en/">
   <link rel="alternate" hreflang="x-default" href="%PUBLIC_URL%/">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
+  <script src="/boot.js"></script>
 </head>
 <body>
   <div class="decor" aria-hidden="true">
@@ -37,7 +41,25 @@
     </div>
   </header>
 
-  <main id="app"></main>
+  <!-- The home page. app.js keeps these sections and puts them back whenever the home page is shown. -->
+  <main id="app">
+    <section class="hero">
+      <div class="hero-text">
+        <h1 class="display"><span data-i18n="home.title"></span> <em data-i18n="home.titleAccent"></em></h1>
+        <p class="lead" data-i18n="home.lead"></p>
+        <a class="btn" href="#/crea" data-i18n="home.create"></a>
+        <p class="muted" data-i18n="home.invited"></p>
+      </div>
+    </section>
+    <section class="steps">
+      <h2 data-i18n="steps.title"></h2>
+      <ol>
+        <li><b aria-hidden="true">1</b><h3 data-i18n="steps.1.title"></h3><p data-i18n="steps.1.text"></p></li>
+        <li><b aria-hidden="true">2</b><h3 data-i18n="steps.2.title"></h3><p data-i18n="steps.2.text"></p></li>
+        <li><b aria-hidden="true">3</b><h3 data-i18n="steps.3.title"></h3><p data-i18n="steps.3.text"></p></li>
+      </ol>
+    </section>
+  </main>
 
   <footer class="ground">
     <svg class="hill" viewBox="0 0 390 240" preserveAspectRatio="none" aria-hidden="true">

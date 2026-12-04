@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cloudTasksCleanup } from './cloudtasks.js';
 import { connect } from './db.js';
+import { STRINGS } from './public/strings.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0, 1
@@ -38,8 +39,10 @@ const FOREVER = 'public, max-age=31536000, immutable';
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/boot.js': ['boot.js', 'text/javascript; charset=utf-8'],
   '/crypto.js': ['crypto.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
+  '/strings.js': ['strings.js', 'text/javascript; charset=utf-8'],
   '/style.css':['style.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
   '/og.png': ['og.png', 'image/png'],
@@ -63,6 +66,25 @@ const SECURITY_HEADERS = {
 
 const sha256 = (text) => createHash('sha256').update(text).digest();
 const sameHash = (a, b) => a != null && b != null && a.length === b.length && timingSafeEqual(a, b);
+
+const escapeHtml = (text) => text.replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
+
+// index.html in one language, as the browser would leave it after i18n.js: search engines and link previews
+// get the title, the description and the home page without running any script.
+// `address` is where this version lives ('/' or '/it/'): it becomes the canonical address.
+function writePage(template, lang, address) {
+  const say = (key) => (typeof STRINGS[lang][key] === 'string' ? escapeHtml(STRINGS[lang][key]) : '');
+  return Buffer.from(
+    template
+      .replaceAll('%LANG%', lang)
+      .replaceAll('%PAGE%', address)
+      .replace(/%([a-z][\w.]*)%/g, (_, key) => say(key))
+      .replace(/data-i18n="([^"]+)"[^>]*>(?=<\/)/g, (tag, key) => tag + say(key)),
+  );
+}
+
+// Same rule as i18n.js: Italian for Italian browsers, English for everybody else (crawlers included).
+const preferredLang = (header) => (String(header ?? '').trim().toLowerCase().startsWith('it') ? 'it' : 'en');
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -111,14 +133,19 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
   // without a public address those lines are dropped and no sitemap is served.
   const site = publicUrl.replace(/\/+$/, '');
   const page = files['/'].body.toString('utf8');
-  files['/'].body = Buffer.from(
-    site ? page.replaceAll('%PUBLIC_URL%', site) : page.split('\n').filter((line) => !line.includes('%PUBLIC_URL%')).join('\n'),
-  );
+  const template = site ? page.replaceAll('%PUBLIC_URL%', site) : page.split('\n').filter((line) => !line.includes('%PUBLIC_URL%')).join('\n');
+  delete files['/'];
+  // '/' answers in the language of the browser, '/it/' and '/en/' always in their own: each one names itself
+  // as canonical, so a search engine keeps them apart instead of seeing the same page three times.
+  const home = Object.fromEntries(Object.keys(STRINGS).map((lang) => [lang, {
+    guessed: writePage(template, lang, '/'),
+    asked: writePage(template, lang, `/${lang}/`),
+  }]));
   const text = (body, type) => ({ body: Buffer.from(body), type, cache: 'no-cache' });
   files['/robots.txt'] = text(`User-agent: *\nAllow: /\nDisallow: /api/\n${site ? `\nSitemap: ${site}/sitemap.xml\n` : ''}`, 'text/plain; charset=utf-8');
   if (site) {
-    const pages = ['/', '/?lang=it', '/?lang=en'];
-    const alternates = [['x-default', '/'], ['it', '/?lang=it'], ['en', '/?lang=en']]
+    const pages = ['/', '/it/', '/en/'];
+    const alternates = [['x-default', '/'], ['it', '/it/'], ['en', '/en/']]
       .map(([lang, url]) => `    <xhtml:link rel="alternate" hreflang="${lang}" href="${site}${url}"/>`).join('\n');
     files['/sitemap.xml'] = text(
       '<?xml version="1.0" encoding="UTF-8"?>\n' +
@@ -306,7 +333,7 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
   }
 
   const server = http.createServer(async (req, res) => {
-    const { pathname } = new URL(req.url, 'http://localhost');
+    const { pathname, searchParams } = new URL(req.url, 'http://localhost');
     if (pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
       return;
@@ -335,6 +362,20 @@ export async function createApp({ db, groupTtlDays = 120, publicUrl = '', create
       }
       res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(payload));
+      return;
+    }
+    const pathLang = /^\/([a-z]+)\/?$/.exec(pathname)?.[1] ?? '';
+    if ((pathname === '/' || Object.hasOwn(home, pathLang)) && (req.method === 'GET' || req.method === 'HEAD')) {
+      // Addresses used before, or typed without the final slash ('/?lang=it', '/it'), move to the current one.
+      const queryLang = pathname === '/' ? searchParams.get('lang') ?? '' : '';
+      const moved = Object.hasOwn(home, queryLang) ? queryLang : pathLang && !pathname.endsWith('/') ? pathLang : '';
+      if (moved) {
+        res.writeHead(301, { ...SECURITY_HEADERS, Location: `/${moved}/` }).end();
+        return;
+      }
+      const body = pathLang ? home[pathLang].asked : home[preferredLang(req.headers['accept-language'])].guessed;
+      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', Vary: 'Accept-Language' });
+      res.end(req.method === 'HEAD' ? undefined : body);
       return;
     }
     const file = files[pathname];

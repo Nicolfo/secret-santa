@@ -168,7 +168,7 @@ test('serves the page and its self-hosted fonts under a CSP that allows them', a
   const html = await page.text();
   const fonts = [...html.matchAll(/href="(\/fonts\/[^"]+)"/g)].map((match) => match[1]);
   assert.ok(fonts.length > 0);
-  for (const url of [...fonts, '/style.css', '/app.js', '/crypto.js', '/i18n.js', '/favicon.svg']) {
+  for (const url of [...fonts, '/style.css', '/app.js', '/boot.js', '/crypto.js', '/i18n.js', '/strings.js', '/favicon.svg']) {
     const response = await fetch(base + url);
     assert.equal(response.status, 200, url);
     await response.arrayBuffer();
@@ -184,11 +184,37 @@ test('search engines get robots.txt, a sitemap and absolute addresses in the pag
   assert.match(robots, /Disallow: \/api\//);
   assert.match(robots, /Sitemap: https:\/\/santa\.example\/sitemap\.xml/);
   const sitemap = await (await fetch(base + '/sitemap.xml')).text();
-  assert.match(sitemap, /<loc>https:\/\/santa\.example\/\?lang=it<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/santa\.example\/it\/<\/loc>/);
   const html = await (await fetch(base + '/')).text();
   assert.ok(!html.includes('noindex'));
   assert.ok(!html.includes('%PUBLIC_URL%'));
   assert.match(html, /property="og:image" content="https:\/\/santa\.example\/og\.png"/);
+  // No Accept-Language, like a crawler: English, and the page names itself as canonical.
+  assert.match(html, /<html lang="en">/);
+  assert.match(html, /<title>Secret Santa – free online gift exchange generator<\/title>/);
+  assert.match(html, /rel="canonical" href="https:\/\/santa\.example\/">/);
+  assert.match(html, /<h1 class="display"><span data-i18n="home\.title">Draw a name\.<\/span>/);
+  assert.ok(!/%[\w.]+%/.test(html));
+  // Each language has its own address, written in that language whatever the browser asks for.
+  const italian = await (await fetch(base + '/it/', { headers: { 'Accept-Language': 'en-GB' } })).text();
+  assert.match(italian, /<html lang="it">/);
+  assert.match(italian, /<title>Secret Santa – estrazione online gratis/);
+  assert.match(italian, /name="description" content="Organizza un Secret Santa/);
+  assert.match(italian, /rel="canonical" href="https:\/\/santa\.example\/it\/">/);
+  assert.match(italian, /hreflang="en" href="https:\/\/santa\.example\/en\/">/);
+  // Addresses used before, or typed without the final slash, move to the current one.
+  for (const old of ['/?lang=it', '/it']) {
+    const moved = await fetch(base + old, { redirect: 'manual' });
+    assert.equal(moved.status, 301, old);
+    assert.equal(moved.headers.get('location'), '/it/');
+  }
+  assert.match(italian, /data-i18n="steps\.1\.text">Nome e partecipanti\./);
+  // At '/' an Italian browser is answered in Italian, at the same canonical address.
+  const guessed = await fetch(base + '/?lang=xx', { headers: { 'Accept-Language': 'it-IT,it;q=0.9,en;q=0.8' } });
+  assert.equal(guessed.headers.get('vary'), 'Accept-Language');
+  const guessedHtml = await guessed.text();
+  assert.match(guessedHtml, /<html lang="it">/);
+  assert.match(guessedHtml, /rel="canonical" href="https:\/\/santa\.example\/">/);
   const image = await fetch(base + '/og.png');
   assert.equal(image.headers.get('content-type'), 'image/png');
   await image.arrayBuffer();

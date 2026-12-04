@@ -4,6 +4,8 @@ import {
 import { getLang, setLang, t, translate } from './i18n.js';
 
 const app = document.getElementById('app');
+// The home page is written in index.html, where search engines read it without running this file.
+const home = [...app.children];
 const MIN_PARTICIPANTS = 3;
 const MAX_PARTICIPANTS = 100;
 let refreshTimer = null;
@@ -28,6 +30,7 @@ function show(...nodes) {
   clearInterval(refreshTimer);
   refreshTimer = null;
   app.replaceChildren(...nodes);
+  document.documentElement.classList.remove('away'); // see boot.js
   window.scrollTo(0, 0);
 }
 
@@ -175,25 +178,8 @@ function languageSwitch() {
 
 function homeView() {
   redraw = homeView;
-  const step = (number) => h('li', {},
-    h('b', { 'aria-hidden': 'true' }, String(number)),
-    h('h3', {}, t(`steps.${number}.title`)),
-    h('p', {}, t(`steps.${number}.text`)),
-  );
-  show(
-    h('section', { class: 'hero' },
-      h('div', { class: 'hero-text' },
-        h('h1', { class: 'display' }, `${t('home.title')} `, h('em', {}, t('home.titleAccent'))),
-        h('p', { class: 'lead' }, t('home.lead')),
-        h('a', { class: 'btn', href: '#/crea' }, t('home.create')),
-        h('p', { class: 'muted' }, t('home.invited')),
-      ),
-    ),
-    h('section', { class: 'steps' },
-      h('h2', {}, t('steps.title')),
-      h('ol', {}, step(1), step(2), step(3)),
-    ),
-  );
+  home.forEach(translate);
+  show(...home);
 }
 
 // ---------------------------------------------------------------- create
