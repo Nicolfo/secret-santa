@@ -2,7 +2,7 @@
 # Manual deploy of secret-santa (build -> push -> helm upgrade --install).
 #
 #   deploy/deploy.sh                 build for linux/amd64, push, deploy
-#   deploy/deploy.sh --tag 1.0.0     deploy an image already pushed (no build)
+#   deploy/deploy.sh --tag 1.0.1     deploy an image already pushed (no build)
 #   deploy/deploy.sh --yes           no confirmation prompt
 #
 # Environment (defaults in brackets):
